@@ -25,6 +25,7 @@ const state = {
   ticker: null,
   lastImage: null,       // 마지막으로 서버에 보낸 이미지 (설정을 바꾸면 이걸로 다시 인식)
   rerunPending: false,
+  previewView: "processed", // 전처리를 켰을 때 캡처 영역에 보여줄 이미지: "processed"(전처리 결과) 또는 "raw"(원본)
 };
 
 // ---------------------------------------------------------------- 설정 저장
@@ -251,9 +252,25 @@ function rerun() {
 
 function showProcessed(b64) {
   const img = $("processedImg");
-  img.hidden = !b64;
-  $("processedLabel").hidden = !b64;
   if (b64) img.src = `data:image/png;base64,${b64}`;
+  else img.removeAttribute("src");
+  updatePreview();
+}
+
+// 캡처 영역 칸: 전처리를 켰으면 OCR에 실제로 들어간 이미지(전처리 결과)를, 아니면 캡처한 원본을 보여줌
+function updatePreview() {
+  const preOn = state.settings.preEnabled;
+  const hasProcessed = $("processedImg").hasAttribute("src");
+  const showProcessedImg = preOn && hasProcessed && state.previewView === "processed";
+  $("viewSwitch").hidden = !preOn;
+  for (const btn of $("viewSwitch").querySelectorAll(".seg")) {
+    const on = btn.dataset.view === state.previewView;
+    btn.classList.toggle("on", on);
+    btn.setAttribute("aria-pressed", String(on));
+  }
+  $("preview").classList.toggle("show-processed", showProcessedImg);
+  $("processedImg").hidden = !showProcessedImg;
+  $("previewEmpty").hidden = showProcessedImg || $("previewCanvas").classList.contains("on");
 }
 
 // ---------------------------------------------------------------- 화면 공유
@@ -302,7 +319,7 @@ function stopShare() {
   $("regionBtn").disabled = true;
   $("pauseBtn").disabled = true;
   $("previewCanvas").classList.remove("on");
-  $("previewEmpty").hidden = false;
+  updatePreview();
   if ($("regionDialog").open) $("regionDialog").close();
   refreshStatus();
 }
@@ -339,7 +356,7 @@ function grabRegion() {
   canvas.height = r.h;
   canvas.getContext("2d").drawImage(video, r.x, r.y, r.w, r.h, 0, 0, r.w, r.h);
   canvas.classList.add("on");
-  $("previewEmpty").hidden = true;
+  updatePreview();
   return canvas;
 }
 
@@ -447,7 +464,7 @@ function readImageFile(file, source) {
     canvas.height = img.naturalHeight;
     canvas.getContext("2d").drawImage(img, 0, 0);
     canvas.classList.add("on");
-    $("previewEmpty").hidden = true;
+    updatePreview();
     URL.revokeObjectURL(img.src);
   };
   img.src = URL.createObjectURL(file);
@@ -493,7 +510,7 @@ function applySettingsToUi() {
   for (const k of PRE_NUMBERS) document.querySelector(`output[data-for="${k}"]`).textContent = s[k];
   // 이진화 세부 값은 이진화나 자르기를 할 때만 쓰임
   for (const k of ["blur", "block_size", "c"]) $(k).disabled = !s.preEnabled || !(s.binarize || s.crop);
-  if (!s.preEnabled) showProcessed(null);
+  if (!s.preEnabled) showProcessed(null); else updatePreview();
 }
 
 function bindSettings() {
@@ -562,6 +579,12 @@ async function init() {
   $("pauseBtn").addEventListener("click", togglePause);
   $("clearHistory").addEventListener("click", () => { state.history = []; renderHistory(); });
   $("wcClose").addEventListener("click", hideWordCard);
+  $("viewSwitch").addEventListener("click", (e) => {
+    const btn = e.target.closest(".seg");
+    if (!btn) return;
+    state.previewView = btn.dataset.view;
+    updatePreview();
+  });
 
   // 문장/기록 안의 한자 단어를 누르면 단어 카드(읽기·사전형·사전 링크) 표시
   const onWord = (e) => {
