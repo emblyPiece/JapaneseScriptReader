@@ -1,0 +1,561 @@
+"use strict";
+// Script Reader 화면 로직
+// - 화면 캡처: 브라우저 화면 공유(getDisplayMedia). X11/Wayland 모두 동작하고, 창 하나만 공유하면 창을 옮겨도 영역이 유지됨
+// - 인식: 캡처한 영역을 PNG로 서버(/api/ocr)에 보내면 OCR + 한자 읽기 결과(JSON)를 돌려줌
+
+const $ = (id) => document.getElementById(id);
+const HISTORY_MAX = 50;
+const SETTINGS_KEY = "script-reader-settings";
+const TESS_PARAMS = ["scale", "blur", "block_size", "c"];
+
+const state = {
+  config: null,
+  settings: {
+    engine: "RapidOCR", interval: 1000, fontSize: 28, showFurigana: true, showWordList: true,
+    scale: 2, blur: 9, block_size: 7, c: 4,
+  },
+  stream: null,
+  region: null,          // 공유 화면 기준 {x, y, w, h} (실제 픽셀). null이면 전체
+  paused: false,
+  busy: false,
+  current: null,         // 현재 표시 중인 결과 {text, lines}
+  history: [],
+  activeWordEl: null,
+  ticker: null,
+};
+
+// ---------------------------------------------------------------- 설정 저장
+function loadSettings() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(SETTINGS_KEY) || "{}");
+    Object.assign(state.settings, saved);
+  } catch { /* 저장소를 못 쓰는 환경이면 기본값 사용 */ }
+}
+function saveSettings() {
+  try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(state.settings)); } catch { }
+}
+
+// ---------------------------------------------------------------- 상태 표시
+function setStatus(kind, text) {
+  const el = $("status");
+  el.dataset.state = kind;
+  el.textContent = text;
+}
+function refreshStatus() {
+  if (!state.stream) return setStatus("idle", "대기 중");
+  if (state.paused) return setStatus("paused", "일시정지");
+  setStatus("live", "실시간 읽는 중");
+}
+function setMeta(text, isError = false) {
+  const el = $("meta");
+  el.textContent = text;
+  el.classList.toggle("error", isError);
+}
+
+// ---------------------------------------------------------------- 후리가나
+const kataToHira = (s) => s.replace(/[ァ-ヶ]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0x60));
+
+// 行き/いき → 行[い]き 처럼 앞뒤 가나(오쿠리가나)를 빼고 한자 부분에만 읽기를 붙임
+function splitFurigana(surface, reading) {
+  const s = [...surface], r = [...reading];
+  let head = 0, tail = 0;
+  while (head < s.length - 1 && head < r.length && kataToHira(s[head]) === r[head] && !isKanji(s[head])) head++;
+  while (tail < s.length - head - 1 && tail < r.length - head - 1 &&
+         kataToHira(s[s.length - 1 - tail]) === r[r.length - 1 - tail] && !isKanji(s[s.length - 1 - tail])) tail++;
+  return {
+    pre: s.slice(0, head).join(""),
+    base: s.slice(head, s.length - tail).join(""),
+    rt: r.slice(head, r.length - tail).join(""),
+    post: s.slice(s.length - tail).join(""),
+  };
+}
+function isKanji(ch) { return /[一-鿿㐀-䶿々〆ヶ]/.test(ch); }
+
+function wordElement(w) {
+  if (!w.has_kanji) return document.createTextNode(w.surface);
+  const span = document.createElement("span");
+  span.className = "kw";
+  span.tabIndex = 0;
+  span.title = `${w.reading} · 클릭하면 사전 링크`;
+  span._word = w;
+  const { pre, base, rt, post } = splitFurigana(w.surface, w.reading);
+  if (pre) span.append(pre);
+  if (rt && rt !== base) {
+    const ruby = document.createElement("ruby");
+    const rtEl = document.createElement("rt");
+    rtEl.textContent = rt;
+    ruby.append(base, rtEl);
+    span.append(ruby);
+  } else {
+    span.append(base);
+  }
+  if (post) span.append(post);
+  return span;
+}
+
+function renderLines(container, lines) {
+  container.replaceChildren();
+  for (const line of lines) {
+    const div = document.createElement("div");
+    div.className = "line";
+    for (const w of line) div.append(wordElement(w));
+    container.append(div);
+  }
+}
+
+// ---------------------------------------------------------------- 결과 표시
+function showResult(result, source) {
+  const meta = `${source} · ${result.elapsed_ms ?? 0}ms · ${state.settings.engine}`;
+  if (!result.text) {
+    // 글자가 없는 화면(장면 전환 등)에서는 이전 결과를 유지
+    setMeta(state.current ? `${meta} · 글자 없음 (이전 문장 유지)` : `${meta} · 글자를 찾지 못했습니다`);
+    return;
+  }
+  if (state.current && state.current.text === result.text) {
+    setMeta(meta);
+    return;
+  }
+  if (state.current) pushHistory(state.current);
+  state.current = result;
+
+  $("emptyState").hidden = true;
+  $("sentence").hidden = false;
+  renderLines($("sentence"), result.lines);
+  renderWordTable(result.lines);
+  hideWordCard();
+  setMeta(meta);
+}
+
+function renderWordTable(lines) {
+  const seen = new Set();
+  const tbody = $("wordTable");
+  tbody.replaceChildren();
+  for (const w of lines.flat()) {
+    const key = `${w.surface}\u0000${w.reading}`;
+    if (!w.has_kanji || seen.has(key)) continue;
+    seen.add(key);
+    const tr = document.createElement("tr");
+    const cells = [w.surface, w.reading, w.lemma !== w.surface ? w.lemma : ""];
+    for (const text of cells) {
+      const td = document.createElement("td");
+      td.textContent = text;
+      tr.append(td);
+    }
+    const td = document.createElement("td");
+    td.append(...linkElements(w.links));
+    tr.append(td);
+    tbody.append(tr);
+  }
+  $("wordCount").textContent = seen.size ? `${seen.size}개` : "";
+  $("wordListEmpty").hidden = seen.size > 0;
+  tbody.closest("table").hidden = seen.size === 0;
+}
+
+function linkElements(links) {
+  return Object.entries(links || {}).map(([name, url]) => {
+    const a = document.createElement("a");
+    a.href = url;
+    a.target = "_blank";
+    a.rel = "noopener noreferrer";
+    a.textContent = name;
+    return a;
+  });
+}
+
+function pushHistory(result) {
+  state.history.unshift(result);
+  state.history.length = Math.min(state.history.length, HISTORY_MAX);
+  renderHistory();
+}
+function renderHistory() {
+  const ul = $("history");
+  ul.replaceChildren();
+  for (const item of state.history) {
+    const li = document.createElement("li");
+    renderLines(li, item.lines);
+    ul.append(li);
+  }
+  $("historyEmpty").hidden = state.history.length > 0;
+}
+
+// ---------------------------------------------------------------- 단어 카드
+function showWordCard(el) {
+  const w = el._word;
+  state.activeWordEl?.classList.remove("active");
+  state.activeWordEl = el;
+  el.classList.add("active");
+  $("wcSurface").textContent = w.surface;
+  $("wcReading").textContent = w.reading;
+  $("wcLemma").textContent = w.lemma && w.lemma !== w.surface ? `사전형: ${w.lemma}` : "";
+  $("wcLinks").replaceChildren(...linkElements(w.links));
+  $("wordCard").hidden = false;
+}
+function hideWordCard() {
+  state.activeWordEl?.classList.remove("active");
+  state.activeWordEl = null;
+  $("wordCard").hidden = true;
+}
+
+// ---------------------------------------------------------------- 서버 통신
+function ocrUrl(force) {
+  const s = state.settings;
+  const q = new URLSearchParams({ engine: s.engine });
+  if (s.engine === state.config.tesseract) {
+    for (const k of TESS_PARAMS) q.set(k, s[k]);
+    q.set("preview", "1");
+  }
+  if (force) q.set("force", "1");
+  return `/api/ocr?${q}`;
+}
+
+async function sendOcr(blob, { force = false, source = "화면" } = {}) {
+  state.busy = true;
+  const busyTimer = setTimeout(() => setStatus("busy", "인식 중…"), 300);
+  let failed = false;
+  try {
+    const res = await fetch(ocrUrl(force), { method: "POST", body: blob });
+    const data = await res.json();
+    if (data.error) throw new Error(data.error);
+    if (!data.unchanged) {
+      showProcessed(data.preview);
+      showResult(data, source);
+    }
+  } catch (e) {
+    failed = true;
+    setMeta(`오류: ${e.message}`, true);
+  } finally {
+    clearTimeout(busyTimer);
+    state.busy = false;
+  }
+  if (failed) setStatus("error", "오류"); else refreshStatus();
+}
+
+function showProcessed(b64) {
+  const img = $("processedImg");
+  img.hidden = !b64;
+  if (b64) img.src = `data:image/png;base64,${b64}`;
+}
+
+// ---------------------------------------------------------------- 화면 공유
+async function toggleShare() {
+  if (state.stream) return stopShare();
+  if (!navigator.mediaDevices?.getDisplayMedia) {
+    setMeta("이 브라우저는 화면 공유를 지원하지 않습니다. Chrome 또는 Firefox 최신 버전에서 열어 주세요.", true);
+    return;
+  }
+  try {
+    state.stream = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: 5 }, audio: false });
+  } catch (e) {
+    if (e.name !== "NotAllowedError") setMeta(`화면 공유를 시작하지 못했습니다: ${e.message}`, true);
+    return;
+  }
+  const video = $("video");
+  video.srcObject = state.stream;
+  state.stream.getVideoTracks()[0].addEventListener("ended", stopShare);
+  await video.play();
+  await waitForFrame(video);
+
+  state.region = null;
+  state.paused = false;
+  $("shareBtn").textContent = "공유 중지";
+  $("regionBtn").disabled = false;
+  $("pauseBtn").disabled = false;
+  $("pauseBtn").textContent = "일시정지";
+  refreshStatus();
+  startTicker();
+  openRegionDialog();
+}
+
+function waitForFrame(video) {
+  return new Promise((resolve) => {
+    if (video.videoWidth) return resolve();
+    video.addEventListener("loadedmetadata", () => resolve(), { once: true });
+  });
+}
+
+function stopShare() {
+  state.stream?.getTracks().forEach((t) => t.stop());
+  state.stream = null;
+  $("video").srcObject = null;
+  stopTicker();
+  $("shareBtn").textContent = "화면 공유 시작";
+  $("regionBtn").disabled = true;
+  $("pauseBtn").disabled = true;
+  $("previewCanvas").classList.remove("on");
+  $("previewEmpty").hidden = false;
+  if ($("regionDialog").open) $("regionDialog").close();
+  refreshStatus();
+}
+
+function togglePause() {
+  state.paused = !state.paused;
+  $("pauseBtn").textContent = state.paused ? "다시 시작" : "일시정지";
+  refreshStatus();
+}
+
+// 일반 setInterval은 창이 가려지면 브라우저가 느리게 돌리므로, Worker 타이머로 주기를 맞춤
+function startTicker() {
+  stopTicker();
+  const src = "let t; onmessage = (e) => { clearInterval(t); t = setInterval(() => postMessage(0), e.data); };";
+  state.ticker = new Worker(URL.createObjectURL(new Blob([src], { type: "text/javascript" })));
+  state.ticker.onmessage = tick;
+  state.ticker.postMessage(Number(state.settings.interval));
+}
+function stopTicker() {
+  state.ticker?.terminate();
+  state.ticker = null;
+}
+
+function currentRegion(video) {
+  return state.region || { x: 0, y: 0, w: video.videoWidth, h: video.videoHeight };
+}
+
+function grabRegion() {
+  const video = $("video");
+  if (!video.videoWidth) return null;
+  const r = currentRegion(video);
+  const canvas = $("previewCanvas");
+  canvas.width = r.w;
+  canvas.height = r.h;
+  canvas.getContext("2d").drawImage(video, r.x, r.y, r.w, r.h, 0, 0, r.w, r.h);
+  canvas.classList.add("on");
+  $("previewEmpty").hidden = true;
+  return canvas;
+}
+
+function tick() {
+  if (!state.stream || state.paused || state.busy || $("regionDialog").open) return;
+  const canvas = grabRegion();
+  if (!canvas) return;
+  state.busy = true;  // toBlob이 끝나기 전에 다음 주기가 겹치지 않도록
+  canvas.toBlob((blob) => {
+    if (!blob) { state.busy = false; return; }
+    sendOcr(blob, { source: "화면" });
+  }, "image/png");
+}
+
+// ---------------------------------------------------------------- 영역 선택
+const sel = { frame: null, start: null, rect: null };
+
+function openRegionDialog() {
+  const video = $("video");
+  if (!video.videoWidth) return;
+  const frame = document.createElement("canvas");
+  frame.width = video.videoWidth;
+  frame.height = video.videoHeight;
+  frame.getContext("2d").drawImage(video, 0, 0);
+  sel.frame = frame;
+  sel.rect = state.region ? { ...state.region } : null;
+  sel.start = null;
+  const canvas = $("regionCanvas");
+  canvas.width = frame.width;
+  canvas.height = frame.height;
+  drawRegion();
+  $("regionOk").disabled = !sel.rect;
+  $("regionDialog").showModal();
+}
+
+function drawRegion() {
+  const canvas = $("regionCanvas");
+  const ctx = canvas.getContext("2d");
+  ctx.drawImage(sel.frame, 0, 0);
+  if (!sel.rect) return;
+  const { x, y, w, h } = sel.rect;
+  ctx.fillStyle = "rgba(0,0,0,0.55)";
+  ctx.fillRect(0, 0, canvas.width, y);
+  ctx.fillRect(0, y + h, canvas.width, canvas.height - y - h);
+  ctx.fillRect(0, y, x, h);
+  ctx.fillRect(x + w, y, canvas.width - x - w, h);
+  ctx.strokeStyle = "#ff5a3c";
+  ctx.lineWidth = Math.max(2, canvas.width / 600);
+  ctx.strokeRect(x, y, w, h);
+}
+
+function canvasPoint(e) {
+  const canvas = $("regionCanvas");
+  const b = canvas.getBoundingClientRect();
+  return {
+    x: Math.round(Math.min(Math.max(e.clientX - b.left, 0), b.width) * canvas.width / b.width),
+    y: Math.round(Math.min(Math.max(e.clientY - b.top, 0), b.height) * canvas.height / b.height),
+  };
+}
+
+function bindRegionEvents() {
+  const canvas = $("regionCanvas");
+  canvas.addEventListener("pointerdown", (e) => {
+    canvas.setPointerCapture(e.pointerId);
+    sel.start = canvasPoint(e);
+    sel.rect = null;
+    drawRegion();
+  });
+  canvas.addEventListener("pointermove", (e) => {
+    if (!sel.start) return;
+    const p = canvasPoint(e);
+    sel.rect = {
+      x: Math.min(sel.start.x, p.x), y: Math.min(sel.start.y, p.y),
+      w: Math.abs(p.x - sel.start.x), h: Math.abs(p.y - sel.start.y),
+    };
+    drawRegion();
+  });
+  canvas.addEventListener("pointerup", () => {
+    sel.start = null;
+    // 너무 작은 클릭(드래그 실수)은 선택으로 치지 않음
+    if (sel.rect && (sel.rect.w < 10 || sel.rect.h < 10)) sel.rect = null;
+    drawRegion();
+    $("regionOk").disabled = !sel.rect;
+  });
+  $("regionOk").addEventListener("click", () => applyRegion(sel.rect));
+  $("regionAll").addEventListener("click", () => applyRegion(null));
+  $("regionCancel").addEventListener("click", () => $("regionDialog").close());
+}
+
+function applyRegion(rect) {
+  state.region = rect;
+  $("regionDialog").close();
+  tick();
+}
+
+// ---------------------------------------------------------------- 이미지 직접 입력 (파일 / 붙여넣기 / 끌어다 놓기)
+function readImageFile(file, source) {
+  if (!file || !file.type.startsWith("image/")) return;
+  // 화면 공유 중이면 다음 캡처가 이 결과를 덮어쓰지 않도록 일시정지
+  if (state.stream && !state.paused) togglePause();
+  const img = new Image();
+  img.onload = () => {
+    const canvas = $("previewCanvas");
+    canvas.width = img.naturalWidth;
+    canvas.height = img.naturalHeight;
+    canvas.getContext("2d").drawImage(img, 0, 0);
+    canvas.classList.add("on");
+    $("previewEmpty").hidden = true;
+    URL.revokeObjectURL(img.src);
+  };
+  img.src = URL.createObjectURL(file);
+  sendOcr(file, { force: true, source });
+}
+
+function bindImageInput() {
+  $("openBtn").addEventListener("click", () => $("fileInput").click());
+  $("fileInput").addEventListener("change", (e) => {
+    readImageFile(e.target.files[0], "파일");
+    e.target.value = "";
+  });
+  document.addEventListener("paste", (e) => {
+    const item = [...(e.clipboardData?.items || [])].find((i) => i.type.startsWith("image/"));
+    if (item) {
+      e.preventDefault();
+      readImageFile(item.getAsFile(), "붙여넣기");
+    }
+  });
+  let dragDepth = 0;
+  const hasFiles = (e) => [...(e.dataTransfer?.types || [])].includes("Files");
+  document.addEventListener("dragenter", (e) => { if (hasFiles(e)) { dragDepth++; $("dropHint").hidden = false; } });
+  document.addEventListener("dragleave", () => { if (--dragDepth <= 0) { dragDepth = 0; $("dropHint").hidden = true; } });
+  document.addEventListener("dragover", (e) => { if (hasFiles(e)) e.preventDefault(); });
+  document.addEventListener("drop", (e) => {
+    if (!hasFiles(e)) return;
+    e.preventDefault();
+    dragDepth = 0;
+    $("dropHint").hidden = true;
+    readImageFile(e.dataTransfer.files[0], "파일");
+  });
+}
+
+// ---------------------------------------------------------------- 설정 UI
+function applySettingsToUi() {
+  const s = state.settings;
+  document.documentElement.style.setProperty("--reader-size", `${s.fontSize}px`);
+  $("fontSizeOut").textContent = `${s.fontSize}px`;
+  document.body.classList.toggle("no-furigana", !s.showFurigana);
+  document.body.classList.toggle("no-word-list", !s.showWordList);
+  const isTess = s.engine === state.config.tesseract;
+  $("tessBox").classList.toggle("disabled", !isTess);
+  for (const k of TESS_PARAMS) {
+    $(k).disabled = !isTess;
+    document.querySelector(`output[data-for="${k}"]`).textContent = s[k];
+  }
+  if (!isTess) showProcessed(null);
+}
+
+function bindSettings() {
+  const s = state.settings;
+  const engineSel = $("engine");
+  for (const name of state.config.engines) {
+    const ok = state.config.available?.[name] !== false;
+    const opt = new Option(ok ? name : `${name} (미설치)`, name);
+    opt.disabled = !ok;
+    engineSel.append(opt);
+  }
+  // 저장된 엔진이 없어졌거나 설치되어 있지 않으면 기본 엔진(첫 번째)으로
+  if (!state.config.engines.includes(s.engine) || state.config.available?.[s.engine] === false) {
+    s.engine = state.config.engines[0];
+  }
+
+  engineSel.value = s.engine;
+  $("interval").value = String(s.interval);
+  $("fontSize").value = s.fontSize;
+  $("showFurigana").checked = s.showFurigana;
+  $("showWordList").checked = s.showWordList;
+  for (const k of TESS_PARAMS) $(k).value = s[k];
+
+  const update = (key, value, { rerun = false } = {}) => {
+    s[key] = value;
+    saveSettings();
+    applySettingsToUi();
+    if (rerun) tick();  // 엔진/전처리 값이 바뀌면 같은 화면이라도 서버가 다시 인식함
+  };
+  engineSel.addEventListener("change", () => update("engine", engineSel.value, { rerun: true }));
+  $("interval").addEventListener("change", (e) => {
+    update("interval", Number(e.target.value));
+    if (state.ticker) state.ticker.postMessage(s.interval);
+  });
+  $("fontSize").addEventListener("input", (e) => update("fontSize", Number(e.target.value)));
+  $("showFurigana").addEventListener("change", (e) => update("showFurigana", e.target.checked));
+  $("showWordList").addEventListener("change", (e) => update("showWordList", e.target.checked));
+  for (const k of TESS_PARAMS) {
+    $(k).addEventListener("input", (e) => update(k, Number(e.target.value)));
+    $(k).addEventListener("change", () => tick());
+  }
+  applySettingsToUi();
+}
+
+// ---------------------------------------------------------------- 시작
+async function init() {
+  loadSettings();
+  try {
+    state.config = await (await fetch("/api/config")).json();
+  } catch {
+    setStatus("error", "서버 연결 끊김");
+    setMeta("서버에 연결할 수 없습니다. 터미널에서 python main.py가 실행 중인지 확인해 주세요.", true);
+    return;
+  }
+  bindSettings();
+  bindRegionEvents();
+  bindImageInput();
+
+  $("shareBtn").addEventListener("click", toggleShare);
+  $("regionBtn").addEventListener("click", openRegionDialog);
+  $("pauseBtn").addEventListener("click", togglePause);
+  $("clearHistory").addEventListener("click", () => { state.history = []; renderHistory(); });
+  $("wcClose").addEventListener("click", hideWordCard);
+
+  // 문장/기록 안의 한자 단어를 누르면 단어 카드(읽기·사전형·사전 링크) 표시
+  const onWord = (e) => {
+    const el = e.target.closest(".kw");
+    if (!el) return;
+    if (e.type === "keydown" && e.key !== "Enter" && e.key !== " ") return;
+    e.preventDefault();
+    if (el === state.activeWordEl) hideWordCard(); else showWordCard(el);
+  };
+  for (const id of ["sentence", "history"]) {
+    $(id).addEventListener("click", onWord);
+    $(id).addEventListener("keydown", onWord);
+  }
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape") hideWordCard(); });
+
+  renderWordTable([]);
+  renderHistory();
+  refreshStatus();
+}
+
+init();

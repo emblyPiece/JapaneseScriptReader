@@ -1,0 +1,108 @@
+"""브라우저 UI용 로컬 서버 (파이썬 표준 라이브러리만 사용)
+
+화면 캡처는 브라우저가 담당하고(화면 공유), 서버는 받은 이미지를 OCR → 읽기 분석해서 JSON으로 돌려줌.
+127.0.0.1에만 열리므로 같은 컴퓨터에서만 접속 가능.
+"""
+import hashlib
+import io
+import json
+import mimetypes
+import threading
+import time
+import traceback
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import urlparse, parse_qs
+
+from PIL import Image
+
+from module import ocr_module, dictionary_links, pipeline
+
+WEB_DIR = Path(__file__).resolve().parent / "web"
+MAX_UPLOAD = 30 * 1024 * 1024
+
+# OCR 엔진은 동시에 여러 요청을 처리하지 않도록 한 번에 하나씩만 실행
+_ocr_lock = threading.Lock()
+_last = {"key": None, "result": None}
+
+
+def run_ocr(image_bytes: bytes, query: dict) -> dict:
+    engine = query.get("engine", ocr_module.ENGINE_RAPID)
+    if engine not in ocr_module.ENGINES:
+        raise ValueError(f"알 수 없는 OCR 엔진: {engine}")
+    params = {k: int(query[k]) for k in pipeline.DEFAULT_PARAMS if k in query}
+    with_preview = query.get("preview") == "1"
+
+    # 화면이 바뀌지 않았고 설정도 같으면 다시 인식하지 않음
+    key = hashlib.md5(image_bytes + repr((engine, sorted(params.items()), with_preview)).encode()).digest()
+    with _ocr_lock:
+        if query.get("force") != "1" and key == _last["key"]:
+            return {"unchanged": True}
+        started = time.perf_counter()
+        img = Image.open(io.BytesIO(image_bytes))
+        result = pipeline.process_image(img, engine, with_preview, **params)
+        result["elapsed_ms"] = round((time.perf_counter() - started) * 1000)
+        _last["key"] = key
+        return result
+
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, fmt, *args):
+        pass  # 1초마다 들어오는 요청 로그로 콘솔이 넘치지 않도록 끔
+
+    def send_json(self, data: dict, status: int = 200):
+        body = json.dumps(data, ensure_ascii=False).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self):
+        path = urlparse(self.path).path
+        if path == "/api/config":
+            return self.send_json({
+                "engines": ocr_module.ENGINES,
+                "available": {e: ocr_module.is_available(e) for e in ocr_module.ENGINES},
+                "dictionaries": list(dictionary_links.DICTIONARIES),
+                "tesseract": ocr_module.ENGINE_TESSERACT,
+                "defaults": pipeline.DEFAULT_PARAMS,
+            })
+        file = (WEB_DIR / ("index.html" if path == "/" else path.lstrip("/"))).resolve()
+        if not file.is_file() or WEB_DIR not in file.parents:
+            return self.send_error(404)
+        body = file.read_bytes()
+        self.send_response(200)
+        self.send_header("Content-Type", (mimetypes.guess_type(file.name)[0] or "application/octet-stream")
+                         + ("; charset=utf-8" if file.suffix in (".html", ".js", ".css") else ""))
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-cache")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_POST(self):
+        url = urlparse(self.path)
+        if url.path != "/api/ocr":
+            return self.send_error(404)
+        length = int(self.headers.get("Content-Length") or 0)
+        if not 0 < length <= MAX_UPLOAD:
+            return self.send_json({"error": "이미지가 비어 있거나 너무 큽니다."}, 400)
+        query = {k: v[0] for k, v in parse_qs(url.query).items()}
+        try:
+            self.send_json(run_ocr(self.rfile.read(length), query))
+        except Exception as e:
+            traceback.print_exc()
+            self.send_json({"error": f"{type(e).__name__}: {e}"}, 500)
+
+
+def warm_up():
+    """RapidOCR 모델 로딩은 몇 초 걸리므로 서버 시작 직후 미리 불러둠 (첫 인식 요청과 겹치지 않도록 잠금 사용)"""
+    with _ocr_lock:
+        ocr_module._get_rapid_engine()
+
+
+def serve(host: str = "127.0.0.1", port: int = 8765) -> ThreadingHTTPServer:
+    server = ThreadingHTTPServer((host, port), Handler)
+    server.daemon_threads = True
+    return server

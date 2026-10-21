@@ -1,0 +1,57 @@
+# Script Reader
+
+화면의 선택 영역을 주기적으로 캡처 → 일본어 OCR → 한자 위에 히라가나 읽기(후리가나)를 표시하고, 단어를 누르면 사전 링크(네이버 일본어사전, Jisho, Weblio)를 보여줍니다.
+
+화면(UI)은 브라우저에서 열립니다. 파이썬은 OCR과 읽기 분석만 담당하고, 화면 캡처는 브라우저의 화면 공유 기능을 씁니다.
+
+## 설치 (Linux, 가상환경 권장)
+```
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+```
+- PyCharm에서는 Settings → Python Interpreter에서 위 `.venv`를 프로젝트 인터프리터로 지정하면 됩니다.
+- RapidOCR은 첫 실행 때 일본어 인식 모델을 자동으로 내려받습니다 (인터넷 필요, 한 번만).
+- manga-ocr 엔진은 선택 사항입니다. 아래 'manga-ocr 설치'를 참고하세요.
+- Tesseract 엔진은 선택 사항입니다. 쓰려면 `sudo apt install tesseract-ocr tesseract-ocr-jpn tesseract-ocr-jpn-vert`.
+- PyQt 같은 GUI 라이브러리가 필요 없어서 시스템 패키지 없이 pip만으로 설치됩니다.
+
+## 실행
+- `python main.py` → 기본 브라우저에 `http://localhost:8765/`가 열립니다. (Chrome / Firefox 권장)
+  - 옵션: `--port 9000` (다른 포트), `--no-browser` (브라우저 자동 실행 안 함)
+- 이미지 한 장 테스트 (UI 없이): `python read_image.py samples/hard_game.png`
+
+## manga-ocr 설치 (선택)
+```
+pip install torch --index-url https://download.pytorch.org/whl/cpu
+pip install manga-ocr
+```
+- PyTorch CPU 버전(약 200MB)을 설치합니다. 첫 사용 때 manga-ocr 모델(약 400MB)을 Hugging Face에서 자동으로 내려받습니다.
+- NVIDIA GPU를 쓰려면 첫 줄 대신 `pip install torch`로 CUDA 버전을 설치하세요 (용량이 수 GB).
+- 설치 후 앱을 다시 실행하면 설정의 OCR 엔진에서 `manga-ocr`를 고를 수 있습니다. 설치하지 않으면 `(미설치)`로 표시됩니다.
+- 내 화면에서 어느 엔진이 나은지 비교: `python compare_ocr.py` (samples 이미지) 또는 `python compare_ocr.py 캡처1.png 캡처2.png`
+
+## 사용법
+1. **화면 공유 시작** → 게임 창(또는 전체 화면)을 고릅니다. 창 하나만 공유하면 창을 옮겨도 영역이 유지됩니다.
+2. 대사가 나오는 부분을 드래그해서 영역을 정합니다. (나중에 **영역 선택**으로 다시 지정 가능)
+3. 화면이 바뀔 때마다 자동으로 읽고, 같은 화면이면 다시 인식하지 않습니다. 이전 문장은 아래 **이전 문장**에 쌓입니다.
+4. 파란 한자 단어를 누르면 읽기·사전형·사전 링크 카드가 뜹니다. 오른쪽 **설정**에서 후리가나/단어 목록 표시, 글자 크기, 인식 주기, OCR 엔진을 바꿀 수 있습니다.
+- 스크린샷을 `Ctrl+V`로 붙여넣거나, 이미지 파일을 끌어다 놓거나, **이미지 열기**로도 읽을 수 있습니다.
+
+## 구성
+| 역할 | 사용 기술 | 이유 |
+|---|---|---|
+| 화면 | 브라우저 (HTML/CSS/JS, `web/`) | 일본어 글꼴과 후리가나(`<ruby>`) 표시가 가장 깔끔하고, 링크는 브라우저 새 탭으로 바로 열림 |
+| 화면 캡처 | 브라우저 화면 공유 (`getDisplayMedia`) | X11/Wayland 모두 동작. mss는 Wayland에서 검은 화면만 찍힘 |
+| 서버 | 파이썬 표준 라이브러리 `http.server` (`web_server.py`) | 추가 설치 없음. `127.0.0.1`에서만 열려서 다른 컴퓨터에서는 접속 불가 |
+| OCR (기본) | RapidOCR (PaddleOCR 일본어 모델, onnxruntime) | pip만으로 설치되고, 게임 화면처럼 배경이 복잡하거나 테두리 글자도 잘 읽음 |
+| OCR (선택) | manga-ocr (+ RapidOCR 글자 위치 검출) | 만화·게임 글꼴, 세로쓰기에 강함. 글자 위치를 찾는 기능이 없어서 RapidOCR로 줄 위치를 찾고 줄마다 잘라 읽음. 글자 없는 화면에서 문장을 지어내는 문제도 이렇게 막음. PyTorch가 필요해서 기본값은 아님 |
+| OCR (선택) | Tesseract | 단색 배경 문서에서는 빠름. 복잡한 배경에서는 글자가 깨짐 |
+| 읽기 | SudachiPy + sudachidict_core | 문맥 기반 형태소 분석. pykakasi는 `今日は`를 `こんにちは`로 읽는 등 오류가 있음. fugashi + UniDic과 예문 9개로 비교했을 때 8개는 같았고, `日本語`는 Sudachi가 한 단어(にほんご)로, fugashi는 `日本[にっぽん]`+`語`로 나눠서 Sudachi를 유지 |
+| 사전 | 네이버 일본어사전 / Jisho / Weblio 링크 | 활용형(行き) 대신 사전형(行く)으로 검색 |
+
+## 파일
+- `compare_ocr.py` 설치된 OCR 엔진 결과·속도 비교
+- `main.py` 실행 진입점 / `web_server.py` 로컬 서버 / `web/` 화면(index.html, style.css, app.js)
+- `module/pipeline.py` 이미지 → OCR → 읽기 분석을 한 번에 처리
+- `module/ocr_module.py`, `module/yomikata_module.py`, `module/dictionary_links.py`, `module/image_preprocesser.py` 기존 백엔드 그대로
