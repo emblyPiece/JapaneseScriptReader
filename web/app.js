@@ -1,18 +1,19 @@
 "use strict";
 // Script Reader 화면 로직
 // - 화면 캡처: 브라우저 화면 공유(getDisplayMedia). X11/Wayland 모두 동작하고, 창 하나만 공유하면 창을 옮겨도 영역이 유지됨
-// - 인식: 캡처한 영역을 PNG로 서버(/api/ocr)에 보내면 OCR + 한자 읽기 결과(JSON)를 돌려줌
+// - 인식: 캡처한 영역을 PNG로 서버(/api/ocr)에 보내면 (전처리) → OCR → 한자 읽기 결과(JSON)를 돌려줌
 
 const $ = (id) => document.getElementById(id);
 const HISTORY_MAX = 50;
 const SETTINGS_KEY = "script-reader-settings";
-const TESS_PARAMS = ["scale", "blur", "block_size", "c"];
+const PRE_NUMBERS = ["scale", "blur", "block_size", "c"];
+const PRE_FLAGS = ["binarize", "crop"];
 
 const state = {
   config: null,
   settings: {
     engine: "RapidOCR", interval: 1000, fontSize: 28, showFurigana: true, showWordList: true,
-    scale: 2, blur: 9, block_size: 7, c: 4,
+    preEnabled: false, scale: 2, binarize: false, crop: true, blur: 9, block_size: 7, c: 4,
   },
   stream: null,
   region: null,          // 공유 화면 기준 {x, y, w, h} (실제 픽셀). null이면 전체
@@ -22,6 +23,8 @@ const state = {
   history: [],
   activeWordEl: null,
   ticker: null,
+  lastImage: null,       // 마지막으로 서버에 보낸 이미지 (설정을 바꾸면 이걸로 다시 인식)
+  rerunPending: false,
 };
 
 // ---------------------------------------------------------------- 설정 저장
@@ -200,8 +203,11 @@ function hideWordCard() {
 function ocrUrl(force) {
   const s = state.settings;
   const q = new URLSearchParams({ engine: s.engine });
-  if (s.engine === state.config.tesseract) {
-    for (const k of TESS_PARAMS) q.set(k, s[k]);
+  if (s.preEnabled) {
+    // 전처리는 엔진과 상관없이 적용. 결과 이미지(preview)를 받아서 오른쪽에 보여줌
+    q.set("pre", "1");
+    for (const k of PRE_NUMBERS) q.set(k, s[k]);
+    for (const k of PRE_FLAGS) q.set(k, s[k] ? "1" : "0");
     q.set("preview", "1");
   }
   if (force) q.set("force", "1");
@@ -210,6 +216,7 @@ function ocrUrl(force) {
 
 async function sendOcr(blob, { force = false, source = "화면" } = {}) {
   state.busy = true;
+  state.lastImage = blob;
   const busyTimer = setTimeout(() => setStatus("busy", "인식 중…"), 300);
   let failed = false;
   try {
@@ -228,11 +235,24 @@ async function sendOcr(blob, { force = false, source = "화면" } = {}) {
     state.busy = false;
   }
   if (failed) setStatus("error", "오류"); else refreshStatus();
+  if (state.rerunPending) rerun();
+}
+
+// 엔진/전처리 설정이 바뀌면 같은 화면이라도 다시 인식
+function rerun() {
+  if (state.busy) {
+    state.rerunPending = true;  // 인식이 끝나면 바뀐 설정으로 한 번 더
+    return;
+  }
+  state.rerunPending = false;
+  if (state.stream && !state.paused && !$("regionDialog").open) tick();
+  else if (state.lastImage) sendOcr(state.lastImage, { force: true, source: "다시 인식" });
 }
 
 function showProcessed(b64) {
   const img = $("processedImg");
   img.hidden = !b64;
+  $("processedLabel").hidden = !b64;
   if (b64) img.src = `data:image/png;base64,${b64}`;
 }
 
@@ -468,13 +488,12 @@ function applySettingsToUi() {
   $("fontSizeOut").textContent = `${s.fontSize}px`;
   document.body.classList.toggle("no-furigana", !s.showFurigana);
   document.body.classList.toggle("no-word-list", !s.showWordList);
-  const isTess = s.engine === state.config.tesseract;
-  $("tessBox").classList.toggle("disabled", !isTess);
-  for (const k of TESS_PARAMS) {
-    $(k).disabled = !isTess;
-    document.querySelector(`output[data-for="${k}"]`).textContent = s[k];
-  }
-  if (!isTess) showProcessed(null);
+  $("preBox").classList.toggle("on", s.preEnabled);
+  for (const k of [...PRE_NUMBERS, ...PRE_FLAGS]) $(k).disabled = !s.preEnabled;
+  for (const k of PRE_NUMBERS) document.querySelector(`output[data-for="${k}"]`).textContent = s[k];
+  // 이진화 세부 값은 이진화나 자르기를 할 때만 쓰임
+  for (const k of ["blur", "block_size", "c"]) $(k).disabled = !s.preEnabled || !(s.binarize || s.crop);
+  if (!s.preEnabled) showProcessed(null);
 }
 
 function bindSettings() {
@@ -496,15 +515,17 @@ function bindSettings() {
   $("fontSize").value = s.fontSize;
   $("showFurigana").checked = s.showFurigana;
   $("showWordList").checked = s.showWordList;
-  for (const k of TESS_PARAMS) $(k).value = s[k];
+  $("preEnabled").checked = s.preEnabled;
+  for (const k of PRE_NUMBERS) $(k).value = s[k];
+  for (const k of PRE_FLAGS) $(k).checked = s[k];
 
-  const update = (key, value, { rerun = false } = {}) => {
+  const update = (key, value, { again = false } = {}) => {
     s[key] = value;
     saveSettings();
     applySettingsToUi();
-    if (rerun) tick();  // 엔진/전처리 값이 바뀌면 같은 화면이라도 서버가 다시 인식함
+    if (again) rerun();
   };
-  engineSel.addEventListener("change", () => update("engine", engineSel.value, { rerun: true }));
+  engineSel.addEventListener("change", () => update("engine", engineSel.value, { again: true }));
   $("interval").addEventListener("change", (e) => {
     update("interval", Number(e.target.value));
     if (state.ticker) state.ticker.postMessage(s.interval);
@@ -512,9 +533,12 @@ function bindSettings() {
   $("fontSize").addEventListener("input", (e) => update("fontSize", Number(e.target.value)));
   $("showFurigana").addEventListener("change", (e) => update("showFurigana", e.target.checked));
   $("showWordList").addEventListener("change", (e) => update("showWordList", e.target.checked));
-  for (const k of TESS_PARAMS) {
+  $("preEnabled").addEventListener("change", (e) => update("preEnabled", e.target.checked, { again: true }));
+  for (const k of PRE_FLAGS) $(k).addEventListener("change", (e) => update(k, e.target.checked, { again: true }));
+  for (const k of PRE_NUMBERS) {
+    // 슬라이더를 끄는 동안은 숫자만 갱신하고, 손을 뗐을 때 다시 인식
     $(k).addEventListener("input", (e) => update(k, Number(e.target.value)));
-    $(k).addEventListener("change", () => tick());
+    $(k).addEventListener("change", () => rerun());
   }
   applySettingsToUi();
 }

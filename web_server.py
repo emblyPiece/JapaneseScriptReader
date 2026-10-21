@@ -26,21 +26,32 @@ _ocr_lock = threading.Lock()
 _last = {"key": None, "result": None}
 
 
+def parse_preprocess(query: dict) -> dict | None:
+    """?pre=1&scale=2&binarize=0&crop=1... → 전처리 옵션 dict. pre=1이 아니면 None(전처리 건너뜀)"""
+    if query.get("pre") != "1":
+        return None
+    options = {}
+    for k, default in pipeline.DEFAULT_PREPROCESS.items():
+        if k in query:
+            options[k] = query[k] == "1" if isinstance(default, bool) else int(query[k])
+    return options
+
+
 def run_ocr(image_bytes: bytes, query: dict) -> dict:
     engine = query.get("engine", ocr_module.ENGINE_RAPID)
     if engine not in ocr_module.ENGINES:
         raise ValueError(f"알 수 없는 OCR 엔진: {engine}")
-    params = {k: int(query[k]) for k in pipeline.DEFAULT_PARAMS if k in query}
+    options = parse_preprocess(query)
     with_preview = query.get("preview") == "1"
 
     # 화면이 바뀌지 않았고 설정도 같으면 다시 인식하지 않음
-    key = hashlib.md5(image_bytes + repr((engine, sorted(params.items()), with_preview)).encode()).digest()
+    key = hashlib.md5(image_bytes + repr((engine, options, with_preview)).encode()).digest()
     with _ocr_lock:
         if query.get("force") != "1" and key == _last["key"]:
             return {"unchanged": True}
         started = time.perf_counter()
         img = Image.open(io.BytesIO(image_bytes))
-        result = pipeline.process_image(img, engine, with_preview, **params)
+        result = pipeline.process_image(img, engine, options, with_preview)
         result["elapsed_ms"] = round((time.perf_counter() - started) * 1000)
         _last["key"] = key
         return result
@@ -66,8 +77,7 @@ class Handler(BaseHTTPRequestHandler):
                 "engines": ocr_module.ENGINES,
                 "available": {e: ocr_module.is_available(e) for e in ocr_module.ENGINES},
                 "dictionaries": list(dictionary_links.DICTIONARIES),
-                "tesseract": ocr_module.ENGINE_TESSERACT,
-                "defaults": pipeline.DEFAULT_PARAMS,
+                "preprocess_defaults": pipeline.DEFAULT_PREPROCESS,
             })
         file = (WEB_DIR / ("index.html" if path == "/" else path.lstrip("/"))).resolve()
         if not file.is_file() or WEB_DIR not in file.parents:

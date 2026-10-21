@@ -74,7 +74,25 @@
           <canvas id="previewCanvas"></canvas>
           <p class="muted small" id="previewEmpty">화면 공유를 시작하면 선택한 영역이 보입니다.</p>
         </div>
-        <img class="processed" id="processedImg" alt="Tesseract 전처리 결과" hidden>
+      </section>
+
+      <section class="card settings pre" id="preBox">
+        <h2 class="card-title">이미지 전처리</h2>
+        <label class="check"><input type="checkbox" id="preEnabled"> OCR 전에 전처리 적용</label>
+        <p class="muted small">모든 OCR 엔진에 적용됩니다. 끄면 캡처한 이미지를 그대로 읽습니다.</p>
+        <div class="pre-options">
+          <label class="row"><span>확대 배율 <output data-for="scale"></output></span><input type="range" id="scale" min="1" max="4" step="1"></label>
+          <label class="check"><input type="checkbox" id="binarize"> 흑백 이진화한 이미지로 읽기</label>
+          <label class="check"><input type="checkbox" id="crop"> 글자 영역만 잘라내기</label>
+          <details class="pre-detail">
+            <summary>이진화 세부 값</summary>
+            <label class="row"><span>Blur <output data-for="blur"></output></span><input type="range" id="blur" min="1" max="21" step="2"></label>
+            <label class="row"><span>Block Size <output data-for="block_size"></output></span><input type="range" id="block_size" min="3" max="101" step="2"></label>
+            <label class="row"><span>C <output data-for="c"></output></span><input type="range" id="c" min="1" max="30" step="1"></label>
+          </details>
+          <p class="muted small pre-label" id="processedLabel" hidden>OCR에 들어간 이미지</p>
+          <img class="processed" id="processedImg" alt="전처리 결과" hidden>
+        </div>
       </section>
 
       <section class="card settings">
@@ -99,14 +117,6 @@
         <label class="check"><input type="checkbox" id="showFurigana"> 한자 위에 읽기 표시</label>
         <label class="check"><input type="checkbox" id="showWordList"> 한자 단어 목록과 사전 링크 표시</label>
 
-        <details class="tess" id="tessBox">
-          <summary>Tesseract 전처리</summary>
-          <p class="muted small">Tesseract 엔진을 고를 때만 적용됩니다.</p>
-          <label class="row"><span>Scale <output data-for="scale"></output></span><input type="range" id="scale" min="1" max="4" step="1"></label>
-          <label class="row"><span>Blur <output data-for="blur"></output></span><input type="range" id="blur" min="1" max="21" step="2"></label>
-          <label class="row"><span>Block Size <output data-for="block_size"></output></span><input type="range" id="block_size" min="3" max="101" step="2"></label>
-          <label class="row"><span>C <output data-for="c"></output></span><input type="range" id="c" min="1" max="30" step="1"></label>
-        </details>
       </section>
     </aside>
   </main>

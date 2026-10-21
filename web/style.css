@@ -238,9 +238,12 @@ body.no-word-list #wordListCard { display: none; }
 .settings input[type="range"] { width: 100%; accent-color: var(--accent); }
 .check { display: flex; gap: 8px; align-items: center; margin: 6px 0; font-size: 14px; cursor: pointer; }
 .check input { accent-color: var(--accent); width: 16px; height: 16px; }
-.tess { margin-top: 12px; border-top: 1px solid var(--border); padding-top: 10px; }
-.tess summary { cursor: pointer; font-size: 14px; }
-.tess.disabled .row { opacity: .45; }
+.pre-options { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--border); }
+.pre:not(.on) .pre-options { opacity: .45; }
+.pre-detail { margin: 8px 0 4px; }
+.pre-detail summary { cursor: pointer; font-size: 14px; margin-bottom: 8px; }
+.pre-label { margin-top: 12px; }
+.pre .processed { margin-top: 4px; }
 
 /* ---------- 영역 선택 ---------- */
 .region-dialog {
