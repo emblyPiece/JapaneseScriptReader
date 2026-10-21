@@ -69,9 +69,16 @@
 
     <aside class="side">
       <section class="card">
-        <h2 class="card-title">캡처 영역</h2>
+        <h2 class="card-title">
+          캡처 영역
+          <span class="view-switch" id="viewSwitch" role="group" aria-label="미리보기 선택" hidden>
+            <button class="seg" type="button" data-view="processed">전처리 결과</button>
+            <button class="seg" type="button" data-view="raw">원본</button>
+          </span>
+        </h2>
         <div class="preview" id="preview">
           <canvas id="previewCanvas"></canvas>
+          <img class="processed" id="processedImg" alt="전처리 결과 (OCR에 들어간 이미지)" hidden>
           <p class="muted small" id="previewEmpty">화면 공유를 시작하면 선택한 영역이 보입니다.</p>
         </div>
       </section>
@@ -79,7 +86,7 @@
       <section class="card settings pre" id="preBox">
         <h2 class="card-title">이미지 전처리</h2>
         <label class="check"><input type="checkbox" id="preEnabled"> OCR 전에 전처리 적용</label>
-        <p class="muted small">모든 OCR 엔진에 적용됩니다. 끄면 캡처한 이미지를 그대로 읽습니다.</p>
+        <p class="muted small">모든 OCR 엔진에 적용됩니다. 켜면 위 캡처 영역에 OCR에 들어간 이미지가 보이고, 끄면 캡처한 이미지를 그대로 읽습니다.</p>
         <div class="pre-options">
           <label class="row"><span>확대 배율 <output data-for="scale"></output></span><input type="range" id="scale" min="1" max="4" step="1"></label>
           <label class="check"><input type="checkbox" id="binarize"> 흑백 이진화한 이미지로 읽기</label>
@@ -90,8 +97,6 @@
             <label class="row"><span>Block Size <output data-for="block_size"></output></span><input type="range" id="block_size" min="3" max="101" step="2"></label>
             <label class="row"><span>C <output data-for="c"></output></span><input type="range" id="c" min="1" max="30" step="1"></label>
           </details>
-          <p class="muted small pre-label" id="processedLabel" hidden>OCR에 들어간 이미지</p>
-          <img class="processed" id="processedImg" alt="전처리 결과" hidden>
         </div>
       </section>
 
