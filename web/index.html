@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Script Reader</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-mark" aria-hidden="true">読</span>
+      <span class="brand-name">Script Reader</span>
+    </div>
+    <span class="status" id="status" data-state="idle">대기 중</span>
+    <div class="actions">
+      <button class="btn primary" id="shareBtn" type="button">화면 공유 시작</button>
+      <button class="btn" id="regionBtn" type="button" disabled>영역 선택</button>
+      <button class="btn" id="pauseBtn" type="button" disabled>일시정지</button>
+      <button class="btn" id="openBtn" type="button" title="이미지 파일 열기 (Ctrl+V로 붙여넣기, 끌어다 놓기도 가능)">이미지 열기</button>
+      <input type="file" id="fileInput" accept="image/*" hidden>
+    </div>
+  </header>
+
+  <main class="layout">
+    <section class="reader">
+      <article class="card current" id="current">
+        <div class="empty" id="emptyState">
+          <p class="empty-title">읽을 화면을 골라 주세요</p>
+          <ol>
+            <li><b>화면 공유 시작</b>을 눌러 게임 창이나 화면을 고릅니다.</li>
+            <li>대사가 나오는 부분을 마우스로 드래그해 <b>영역</b>을 정합니다.</li>
+            <li>화면이 바뀔 때마다 자동으로 읽고, 한자 위에 읽는 법이 표시됩니다.</li>
+          </ol>
+          <p class="muted">스크린샷을 <kbd>Ctrl</kbd>+<kbd>V</kbd>로 붙여넣거나 이 창에 끌어다 놓아도 됩니다.</p>
+        </div>
+        <div class="sentence" id="sentence" hidden></div>
+        <div class="meta" id="meta"></div>
+      </article>
+
+      <article class="card word-card" id="wordCard" hidden>
+        <div class="word-head">
+          <span class="word-surface" id="wcSurface"></span>
+          <span class="word-reading" id="wcReading"></span>
+          <button class="icon-btn" id="wcClose" type="button" aria-label="닫기">✕</button>
+        </div>
+        <p class="word-lemma" id="wcLemma"></p>
+        <div class="word-links" id="wcLinks"></div>
+      </article>
+
+      <article class="card" id="wordListCard">
+        <h2 class="card-title">한자 단어 <span class="count" id="wordCount"></span></h2>
+        <table class="word-table">
+          <thead><tr><th>단어</th><th>읽기</th><th>사전형</th><th>사전</th></tr></thead>
+          <tbody id="wordTable"></tbody>
+        </table>
+        <p class="muted small" id="wordListEmpty">아직 인식된 한자 단어가 없습니다.</p>
+      </article>
+
+      <article class="card">
+        <h2 class="card-title">
+          이전 문장
+          <button class="link-btn" id="clearHistory" type="button">지우기</button>
+        </h2>
+        <ul class="history" id="history"></ul>
+        <p class="muted small" id="historyEmpty">새 문장이 인식되면 이전 문장이 여기에 쌓입니다.</p>
+      </article>
+    </section>
+
+    <aside class="side">
+      <section class="card">
+        <h2 class="card-title">캡처 영역</h2>
+        <div class="preview" id="preview">
+          <canvas id="previewCanvas"></canvas>
+          <p class="muted small" id="previewEmpty">화면 공유를 시작하면 선택한 영역이 보입니다.</p>
+        </div>
+        <img class="processed" id="processedImg" alt="Tesseract 전처리 결과" hidden>
+      </section>
+
+      <section class="card settings">
+        <h2 class="card-title">설정</h2>
+        <label class="row">
+          <span>OCR 엔진</span>
+          <select id="engine"></select>
+        </label>
+        <label class="row">
+          <span>인식 주기</span>
+          <select id="interval">
+            <option value="500">0.5초</option>
+            <option value="1000">1초</option>
+            <option value="2000">2초</option>
+            <option value="3000">3초</option>
+          </select>
+        </label>
+        <label class="row">
+          <span>글자 크기 <output id="fontSizeOut"></output></span>
+          <input type="range" id="fontSize" min="16" max="48" step="2">
+        </label>
+        <label class="check"><input type="checkbox" id="showFurigana"> 한자 위에 읽기 표시</label>
+        <label class="check"><input type="checkbox" id="showWordList"> 한자 단어 목록과 사전 링크 표시</label>
+
+        <details class="tess" id="tessBox">
+          <summary>Tesseract 전처리</summary>
+          <p class="muted small">Tesseract 엔진을 고를 때만 적용됩니다.</p>
+          <label class="row"><span>Scale <output data-for="scale"></output></span><input type="range" id="scale" min="1" max="4" step="1"></label>
+          <label class="row"><span>Blur <output data-for="blur"></output></span><input type="range" id="blur" min="1" max="21" step="2"></label>
+          <label class="row"><span>Block Size <output data-for="block_size"></output></span><input type="range" id="block_size" min="3" max="101" step="2"></label>
+          <label class="row"><span>C <output data-for="c"></output></span><input type="range" id="c" min="1" max="30" step="1"></label>
+        </details>
+      </section>
+    </aside>
+  </main>
+
+  <dialog class="region-dialog" id="regionDialog">
+    <div class="region-head">
+      <p><b>읽을 영역을 드래그하세요.</b> <span class="muted">대사창만 고르면 더 빠르고 정확합니다.</span></p>
+      <div class="region-actions">
+        <button class="btn" id="regionAll" type="button">전체 사용</button>
+        <button class="btn" id="regionCancel" type="button">취소</button>
+        <button class="btn primary" id="regionOk" type="button" disabled>이 영역 사용</button>
+      </div>
+    </div>
+    <div class="region-stage">
+      <canvas id="regionCanvas"></canvas>
+    </div>
+  </dialog>
+
+  <div class="drop-hint" id="dropHint" hidden>이미지를 놓으면 바로 읽습니다</div>
+  <video class="offscreen" id="video" muted playsinline></video>
+  <script src="app.js"></script>
+</body>
+</html>
