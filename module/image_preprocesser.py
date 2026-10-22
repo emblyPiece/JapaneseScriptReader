@@ -80,8 +80,8 @@ def binarize_adaptive(arr: np.ndarray, block_size: int = 11, c: float = 3) -> np
                                  block_size, c)
 
 
-def text_bbox(arr: np.ndarray, padding: int = 15) -> tuple[int, int, int, int]:
-    """글자가 있는 영역의 (min_x, min_y, max_x, max_y). 찾지 못하면 이미지 전체
+def text_bbox(arr: np.ndarray, pad_x: int = 15, pad_y: int = 15) -> tuple[int, int, int, int]:
+    """글자가 있는 영역의 (min_x, min_y, max_x, max_y)에 가로 pad_x, 세로 pad_y만큼 여백을 더한 값. 찾지 못하면 이미지 전체
 
     글자가 밝든 어둡든 상관없도록, 이진화한 뒤 더 적은 쪽 색(대부분의 화면에서 배경보다 글자가 적음)을 글자로 봄.
     """
@@ -93,11 +93,11 @@ def text_bbox(arr: np.ndarray, padding: int = 15) -> tuple[int, int, int, int]:
         return 0, 0, width, height
     min_y, min_x = points.min(axis=0)
     max_y, max_x = points.max(axis=0)
-    return (max(int(min_x) - padding, 0), max(int(min_y) - padding, 0),
-            min(int(max_x) + padding, width), min(int(max_y) + padding, height))
+    return (max(int(min_x) - pad_x, 0), max(int(min_y) - pad_y, 0),
+            min(int(max_x) + pad_x, width), min(int(max_y) + pad_y, height))
 
 
-def crop_to_text(arr: np.ndarray, padding: int = 15) -> np.ndarray:
+def crop_to_text(arr: np.ndarray, pad_x: int = 15, pad_y: int = 15) -> np.ndarray:
     """글자 영역만 잘라내기"""
-    min_x, min_y, max_x, max_y = text_bbox(arr, padding)
+    min_x, min_y, max_x, max_y = text_bbox(arr, pad_x, pad_y)
     return arr[min_y:max_y, min_x:max_x]

@@ -22,13 +22,15 @@ DEFAULT_PREPROCESS = {
     "threshold": 150,           #   └ fixed: 임계값 (0~255)
     "block_size": 11, "c": 3,   #   └ adaptive: 주변 영역 크기(홀수), 임계값에서 뺄 값
     "crop": False,              # 글자 영역만 잘라내기
+    "pad_x": 15, "pad_y": 15,   #   └ 잘라낸 글자 영역 바깥에 남길 가로/세로 여백 (확대 후 이미지 기준 픽셀)
 }
 
 
 def preprocess(pil_img: Image.Image, scale: int = 2, color_filter: bool = False, text_color: str = "#ffffff",
                color_tolerance: int = 30, grayscale: bool = False, invert: bool = False,
                denoise: bool = False, blur: int = 3, binarize: str = image_preprocesser.BINARIZE_NONE,
-               threshold: int = 150, block_size: int = 11, c: float = 3, crop: bool = False) -> Image.Image:
+               threshold: int = 150, block_size: int = 11, c: float = 3, crop: bool = False,
+               pad_x: int = 15, pad_y: int = 15) -> Image.Image:
     """캡처 이미지 → OCR에 넘길 이미지. 켜진 단계만 위 순서대로 실행"""
     if binarize not in image_preprocesser.BINARIZE_METHODS:
         raise ValueError(f"알 수 없는 이진화 방식: {binarize}")
@@ -49,7 +51,7 @@ def preprocess(pil_img: Image.Image, scale: int = 2, color_filter: bool = False,
     elif binarize == image_preprocesser.BINARIZE_ADAPTIVE:
         arr = image_preprocesser.binarize_adaptive(arr, block_size, c)
     if crop:
-        arr = image_preprocesser.crop_to_text(arr)
+        arr = image_preprocesser.crop_to_text(arr, pad_x, pad_y)
     # OCR 엔진들은 RGB 이미지를 기대하므로 흑백이면 3채널로 되돌림
     return Image.fromarray(arr).convert("RGB")
 

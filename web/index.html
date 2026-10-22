@@ -121,7 +121,11 @@
             <label class="row sub" data-needs="binarize:adaptive"><span>Block Size <output data-for="block_size"></output></span><input type="range" id="block_size" min="3" max="101" step="2"></label>
             <label class="row sub" data-needs="binarize:adaptive"><span>C <output data-for="c"></output></span><input type="range" id="c" min="0" max="30" step="1"></label>
           </div>
-          <label class="check step"><input type="checkbox" id="crop"> 7. 글자 영역만 잘라내기</label>
+          <div class="step">
+            <label class="check"><input type="checkbox" id="crop"> 7. 글자 영역만 잘라내기</label>
+            <label class="row sub" data-needs="crop"><span>가로(x) 여백 <output data-for="pad_x"></output></span><input type="range" id="pad_x" min="0" max="100" step="1"></label>
+            <label class="row sub" data-needs="crop"><span>세로(y) 여백 <output data-for="pad_y"></output></span><input type="range" id="pad_y" min="0" max="100" step="1"></label>
+          </div>
         </div>
       </section>
 
