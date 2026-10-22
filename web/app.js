@@ -7,7 +7,7 @@ const $ = (id) => document.getElementById(id);
 const HISTORY_MAX = 50;
 const SETTINGS_KEY = "script-reader-settings";
 // 전처리 단계별 설정 (서버의 pipeline.DEFAULT_PREPROCESS와 같은 이름)
-const PRE_NUMBERS = ["scale", "color_tolerance", "blur", "threshold", "block_size", "c"];
+const PRE_NUMBERS = ["scale", "color_tolerance", "blur", "threshold", "block_size", "c", "pad_x", "pad_y"];
 const PRE_FLAGS = ["color_filter", "grayscale", "invert", "denoise", "crop"];
 const PRE_CHOICES = ["text_color", "binarize"];
 
@@ -16,7 +16,7 @@ const state = {
   settings: {
     engine: "RapidOCR", interval: 1000, fontSize: 28, showFurigana: true, showWordList: true,
     preEnabled: false, scale: 2, color_filter: false, text_color: "#ffffff", color_tolerance: 30, grayscale: false, invert: false, denoise: false, blur: 3,
-    binarize: "none", threshold: 150, block_size: 11, c: 3, crop: false,
+    binarize: "none", threshold: 150, block_size: 11, c: 3, crop: false, pad_x: 15, pad_y: 15,
   },
   stream: null,
   region: null,          // 공유 화면 기준 {x, y, w, h} (실제 픽셀). null이면 전체
