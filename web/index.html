@@ -35,7 +35,9 @@
           <p class="muted">스크린샷을 <kbd>Ctrl</kbd>+<kbd>V</kbd>로 붙여넣거나 이 창에 끌어다 놓아도 됩니다.</p>
         </div>
         <div class="sentence" id="sentence" hidden></div>
+        <p class="ai-original" id="aiOriginal" hidden><span class="muted">OCR 원문</span> <span class="jp-line" id="aiOriginalText"></span></p>
         <div class="meta" id="meta"></div>
+        <div class="meta" id="aiStatus"></div>
       </article>
 
       <article class="card word-card" id="wordCard" hidden>
@@ -127,6 +129,31 @@
             <label class="row sub" data-needs="crop"><span>가로(x) 여백 <output data-for="pad_x"></output></span><input type="range" id="pad_x" min="0" max="100" step="1"></label>
             <label class="row sub" data-needs="crop"><span>세로(y) 여백 <output data-for="pad_y"></output></span><input type="range" id="pad_y" min="0" max="100" step="1"></label>
           </div>
+        </div>
+      </section>
+
+      <section class="card settings ai" id="aiBox">
+        <h2 class="card-title">AI 문장 복원</h2>
+        <label class="check"><input type="checkbox" id="aiEnabled"> 새 문장을 AI로 교정</label>
+        <p class="muted small">OCR이 잘못 읽거나 빠뜨린 글자만 고치고, 없던 내용은 지어내지 않도록 지시합니다. 새 문장마다 API 요청을 한 번 보내므로 쓴 만큼 요금이 나갑니다.</p>
+        <div class="ai-options">
+          <label class="row"><span>AI 서비스</span>
+            <select id="aiProvider"></select>
+          </label>
+          <div class="row">
+            <span>API 키 <span class="muted" id="aiKeyHint"></span></span>
+            <div class="key-row">
+              <input type="password" id="aiKey" placeholder="키를 붙여넣고 저장" autocomplete="off" spellcheck="false" aria-label="API 키">
+              <button class="btn small-btn" id="aiKeySave" type="button">저장</button>
+              <button class="btn small-btn" id="aiKeyClear" type="button">삭제</button>
+            </div>
+            <span class="muted small">키는 이 PC의 ~/.config/script-reader/ai.json에만 저장됩니다.</span>
+          </div>
+          <label class="row"><span>모델 <button class="link-btn" id="aiModelsLoad" type="button">목록 불러오기</button></span>
+            <input id="aiModel" list="aiModelList" spellcheck="false" autocomplete="off">
+            <datalist id="aiModelList"></datalist>
+          </label>
+          <p class="muted small" id="aiNote"></p>
         </div>
       </section>
 

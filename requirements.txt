@@ -6,3 +6,5 @@ onnxruntime
 sudachipy
 sudachidict_core
 pytesseract
+anthropic
+openai

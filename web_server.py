@@ -16,7 +16,7 @@ from urllib.parse import urlparse, parse_qs
 
 from PIL import Image
 
-from module import ocr_module, dictionary_links, pipeline
+from module import ocr_module, dictionary_links, pipeline, ai_restore
 
 WEB_DIR = Path(__file__).resolve().parent / "web"
 MAX_UPLOAD = 30 * 1024 * 1024
@@ -63,6 +63,18 @@ def run_ocr(image_bytes: bytes, query: dict) -> dict:
         return result
 
 
+def run_restore(text: str) -> dict:
+    """OCR 문장 → AI로 교정한 문장과 그 읽기 분석"""
+    try:
+        restored = ai_restore.restore(text)
+    except Exception as e:
+        # 키가 틀렸을 때 등은 SDK마다 예외 이름이 같음 (anthropic/openai 모두 AuthenticationError)
+        if type(e).__name__ == "AuthenticationError":
+            raise ValueError("AI API 키가 올바르지 않습니다. 키를 다시 확인해 주세요.") from e
+        raise
+    return {"text": restored, "original": text, "changed": restored != text, "lines": pipeline.analyze_lines(restored)}
+
+
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, fmt, *args):
         pass  # 1초마다 들어오는 요청 로그로 콘솔이 넘치지 않도록 끔
@@ -85,6 +97,14 @@ class Handler(BaseHTTPRequestHandler):
                 "dictionaries": list(dictionary_links.DICTIONARIES),
                 "preprocess_defaults": pipeline.DEFAULT_PREPROCESS,
             })
+        if path == "/api/ai":
+            return self.send_json(ai_restore.public_config())
+        if path == "/api/ai/models":
+            provider = parse_qs(urlparse(self.path).query).get("provider", [ai_restore.PROVIDER_CLAUDE])[0]
+            try:
+                return self.send_json({"models": ai_restore.list_models(provider)})
+            except Exception as e:
+                return self.send_json({"error": f"{type(e).__name__}: {e}"}, 400)
         file = (WEB_DIR / ("index.html" if path == "/" else path.lstrip("/"))).resolve()
         if not file.is_file() or WEB_DIR not in file.parents:
             return self.send_error(404)
@@ -97,8 +117,25 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def read_json(self) -> dict:
+        # JSON으로만 받음: 다른 웹사이트가 이 로컬 서버로 몰래 요청을 보내면 브라우저가 사전 확인(CORS) 단계에서 막음
+        if not (self.headers.get("Content-Type") or "").startswith("application/json"):
+            raise ValueError("JSON 요청만 받습니다.")
+        length = int(self.headers.get("Content-Length") or 0)
+        return json.loads(self.rfile.read(min(length, 1024 * 1024)) or b"{}")
+
     def do_POST(self):
         url = urlparse(self.path)
+        if url.path in ("/api/ai", "/api/restore"):
+            try:
+                data = self.read_json()
+                if url.path == "/api/ai":
+                    return self.send_json(ai_restore.update_config(
+                        data.get("provider"), data.get("api_key"), data.get("model"), bool(data.get("clear_key"))))
+                return self.send_json(run_restore(str(data.get("text", ""))))
+            except Exception as e:
+                traceback.print_exc()
+                return self.send_json({"error": f"{e}" if isinstance(e, ValueError) else f"{type(e).__name__}: {e}"}, 400)
         if url.path != "/api/ocr":
             return self.send_error(404)
         length = int(self.headers.get("Content-Length") or 0)
