@@ -17,7 +17,7 @@ const state = {
     engine: "RapidOCR", interval: 1000, fontSize: 28, showFurigana: true, showWordList: true,
     preEnabled: false, scale: 2, color_filter: false, text_color: "#ffffff", color_tolerance: 30, grayscale: false, invert: false, denoise: false, blur: 3,
     binarize: "none", threshold: 150, block_size: 11, c: 3, crop: false, pad_x: 15, pad_y: 15,
-    aiEnabled: false,
+    aiEnabled: false, translateEnabled: false, translateLanguage: "ko",
   },
   stream: null,
   region: null,          // 공유 화면 기준 {x, y, w, h} (실제 픽셀). null이면 전체
@@ -33,6 +33,7 @@ const state = {
   previewView: "processed", // 전처리를 켰을 때 캡처 영역에 보여줄 이미지: "processed"(전처리 결과) 또는 "raw"(원본)
   ai: null,              // 서버의 AI 설정 (/api/ai). 키는 일부만 들어 있음
   restoreSeq: 0,         // AI 교정 요청 번호. 응답이 늦게 와서 그 사이 새 문장이 나왔으면 버림
+  translateSeq: 0,       // AI 번역 요청 번호 (위와 같은 용도)
 };
 
 // ---------------------------------------------------------------- 설정 저장
@@ -133,7 +134,10 @@ function showResult(result, source) {
   showCurrent(result);
   setMeta(meta);
   $("aiStatus").textContent = "";
+  setTrStatus("");
+  // 교정이 켜져 있으면 교정이 끝난 뒤 그 문장을 번역 (같은 문장을 두 번 번역하지 않도록)
   if (state.settings.aiEnabled) restoreWithAi(result);
+  else if (state.settings.translateEnabled) translateWithAi(result);
 }
 
 function showCurrent(result) {
@@ -146,6 +150,15 @@ function showCurrent(result) {
   // AI가 고친 문장이면 아래에 OCR 원문을 함께 보여줌
   $("aiOriginal").hidden = !result.original;
   $("aiOriginalText").textContent = result.original || "";
+  renderTranslation($("translation"), result);
+}
+
+// 번역이 켜져 있고 번역문이 있을 때만 보여줌. anyLanguage가 아니면 지금 고른 언어의 번역만
+function renderTranslation(el, result, { anyLanguage = false } = {}) {
+  const tr = result.translation;
+  const show = state.settings.translateEnabled && !!tr && (anyLanguage || tr.language === state.settings.translateLanguage);
+  el.hidden = !show;
+  el.textContent = show ? tr.text : "";
 }
 
 // ---------------------------------------------------------------- AI 문장 복원
@@ -161,10 +174,36 @@ async function restoreWithAi(result) {
   try {
     const data = await postJson("/api/restore", { text: result.text });
     if (seq !== state.restoreSeq || state.current !== result) return;  // 그 사이 다음 문장이 나옴
-    if (data.changed) showCurrent({ ...result, text: data.text, lines: data.lines, original: result.text });
+    if (data.changed) showCurrent({ ...result, text: data.text, lines: data.lines, original: result.text, translation: null });
     setAiStatus(data.changed ? `AI 교정됨 · ${aiLabel()}` : `AI: 고칠 곳 없음 · ${aiLabel()}`);
   } catch (e) {
-    if (seq === state.restoreSeq) setAiStatus(`AI 오류: ${e.message}`, true);
+    if (seq !== state.restoreSeq) return;
+    setAiStatus(`AI 오류: ${e.message}`, true);
+  }
+  // 교정에 실패해도 OCR 문장은 번역
+  if (state.settings.translateEnabled) translateWithAi(state.current);
+}
+
+// ---------------------------------------------------------------- AI 번역
+function setTrStatus(text, isError = false) {
+  $("trStatus").textContent = text;
+  $("trStatus").classList.toggle("error", isError);
+}
+
+async function translateWithAi(result) {
+  const language = state.settings.translateLanguage;
+  if (result.translation?.language === language) return renderTranslation($("translation"), result);
+  const seq = ++state.translateSeq;
+  setTrStatus("AI 번역 중…");
+  try {
+    const data = await postJson("/api/translate", { text: result.text, language });
+    // 결과에 붙여 두면 기록으로 넘어가도 번역이 함께 남음
+    result.translation = { language, text: data.text };
+    if (seq !== state.translateSeq || state.current !== result) return;  // 그 사이 다음 문장이 나옴
+    renderTranslation($("translation"), result);
+    setTrStatus(`AI 번역 · ${aiLabel()}`);
+  } catch (e) {
+    if (seq === state.translateSeq) setTrStatus(`AI 번역 오류: ${e.message}`, true);
   }
 }
 
@@ -183,7 +222,8 @@ function aiLabel() {
 function renderAi() {
   const ai = state.ai;
   const p = ai.providers[ai.provider];
-  $("aiBox").classList.toggle("on", state.settings.aiEnabled);
+  $("aiBox").classList.toggle("on", state.settings.aiEnabled || state.settings.translateEnabled);
+  $("translateLanguage").disabled = !state.settings.translateEnabled;
   $("aiProvider").value = ai.provider;
   $("aiKeyHint").textContent = p.has_key ? `(${p.key_hint})` : "(없음)";
   $("aiKeyClear").disabled = !p.has_key || p.key_hint === "환경 변수";
@@ -247,6 +287,33 @@ async function bindAi() {
       restoreWithAi(state.current);  // 지금 보이는 문장부터 바로 교정
     }
   });
+  const languages = state.ai.languages || { ko: "한국어" };
+  $("translateLanguage").replaceChildren(...Object.entries(languages).map(([k, name]) => new Option(name, k)));
+  if (!(state.settings.translateLanguage in languages)) state.settings.translateLanguage = state.ai.default_language || "ko";
+  $("translateLanguage").value = state.settings.translateLanguage;
+  $("translateEnabled").checked = state.settings.translateEnabled;
+  renderAi();
+
+  const retranslate = () => {
+    state.translateSeq++;  // 진행 중이던 번역 결과는 버림
+    setTrStatus("");
+    if (state.current) {
+      renderTranslation($("translation"), state.current);
+      if (state.settings.translateEnabled) translateWithAi(state.current);
+    }
+    renderHistory();
+  };
+  $("translateEnabled").addEventListener("change", (e) => {
+    state.settings.translateEnabled = e.target.checked;
+    saveSettings();
+    renderAi();
+    retranslate();
+  });
+  $("translateLanguage").addEventListener("change", (e) => {
+    state.settings.translateLanguage = e.target.value;
+    saveSettings();
+    retranslate();
+  });
   $("aiProvider").addEventListener("change", (e) => saveAi({ provider: e.target.value }));
   $("aiKeySave").addEventListener("click", async () => {
     const key = $("aiKey").value.trim();
@@ -309,6 +376,10 @@ function renderHistory() {
   for (const item of state.history) {
     const li = document.createElement("li");
     renderLines(li, item.lines);
+    const tr = document.createElement("p");
+    tr.className = "translation";
+    renderTranslation(tr, item, { anyLanguage: true });  // 지난 문장은 다시 번역하지 않으므로 그때 언어 그대로
+    if (!tr.hidden) li.append(tr);
     ul.append(li);
   }
   $("historyEmpty").hidden = state.history.length > 0;
