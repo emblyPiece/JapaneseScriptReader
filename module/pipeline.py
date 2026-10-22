@@ -8,9 +8,12 @@ from PIL import Image
 from module import image_preprocesser, ocr_module, yomikata_module, dictionary_links
 
 # 전처리 기본값 (UI 초기값과 동일). 전처리는 OCR 엔진과 상관없이 켜고 끌 수 있고,
-# 단계마다 따로 켜고 끔. 실행 순서: 확대 → 흑백 → 색 반전 → 노이즈 제거 → 이진화 → 글자 영역 자르기
+# 단계마다 따로 켜고 끔. 실행 순서: 확대 → 글자 색 추출 → 흑백 → 색 반전 → 노이즈 제거 → 이진화 → 글자 영역 자르기
 DEFAULT_PREPROCESS = {
     "scale": 2,                 # 확대 배율 (1이면 확대 안 함)
+    "color_filter": False,      # 글자 색 추출: text_color인 픽셀만 흰색, 나머지는 검정
+    "text_color": "#ffffff",    #   └ 글자 색 (#RRGGBB)
+    "color_tolerance": 30,      #   └ 허용 오차 (R, G, B 각각의 최대 차이. 0이면 정확히 같은 색만)
     "grayscale": False,         # 흑백(회색조) 변환
     "invert": False,            # 색 반전
     "denoise": False,           # 노이즈 제거(가우시안 블러)
@@ -22,13 +25,17 @@ DEFAULT_PREPROCESS = {
 }
 
 
-def preprocess(pil_img: Image.Image, scale: int = 2, grayscale: bool = False, invert: bool = False,
+def preprocess(pil_img: Image.Image, scale: int = 2, color_filter: bool = False, text_color: str = "#ffffff",
+               color_tolerance: int = 30, grayscale: bool = False, invert: bool = False,
                denoise: bool = False, blur: int = 3, binarize: str = image_preprocesser.BINARIZE_NONE,
                threshold: int = 150, block_size: int = 11, c: float = 3, crop: bool = False) -> Image.Image:
     """캡처 이미지 → OCR에 넘길 이미지. 켜진 단계만 위 순서대로 실행"""
     if binarize not in image_preprocesser.BINARIZE_METHODS:
         raise ValueError(f"알 수 없는 이진화 방식: {binarize}")
     arr = image_preprocesser.upscale(pil_img, scale)
+    if color_filter:
+        # 원래 색을 봐야 하므로 흑백 변환 등 다른 단계보다 먼저 실행
+        arr = image_preprocesser.extract_color(arr, image_preprocesser.parse_hex_color(text_color), color_tolerance)
     if grayscale:
         arr = image_preprocesser.to_grayscale(arr)
     if invert:

@@ -90,14 +90,26 @@
         <div class="pre-options">
           <p class="muted small pre-order">위에서 아래 순서대로, 켠 단계만 적용됩니다.</p>
           <label class="row step"><span>1. 확대 배율 <output data-for="scale"></output></span><input type="range" id="scale" min="1" max="4" step="1"></label>
-          <label class="check step"><input type="checkbox" id="grayscale"> 2. 흑백(회색조) 변환</label>
-          <label class="check step"><input type="checkbox" id="invert"> <span>3. 색 반전 <span class="muted">(어두운 배경의 밝은 글자일 때)</span></span></label>
           <div class="step">
-            <label class="check"><input type="checkbox" id="denoise"> 4. 노이즈 제거 (블러)</label>
+            <label class="check"><input type="checkbox" id="color_filter"> <span>2. 글자 색 추출 <span class="muted">(이 색만 흰색, 나머지는 검정)</span></span></label>
+            <div class="row sub color-row" data-needs="color_filter">
+              <span>글자 색</span>
+              <div class="color-pick">
+                <input type="color" id="text_color" aria-label="글자 색">
+                <code id="textColorOut"></code>
+                <button class="btn small-btn" id="pickColorBtn" type="button" title="위 캡처 영역 이미지에서 글자를 클릭해 색을 고릅니다">화면에서 고르기</button>
+              </div>
+            </div>
+            <label class="row sub" data-needs="color_filter"><span>허용 오차 <output data-for="color_tolerance"></output></span><input type="range" id="color_tolerance" min="0" max="128" step="1"></label>
+          </div>
+          <label class="check step"><input type="checkbox" id="grayscale"> 3. 흑백(회색조) 변환</label>
+          <label class="check step"><input type="checkbox" id="invert"> <span>4. 색 반전 <span class="muted">(어두운 배경의 밝은 글자일 때)</span></span></label>
+          <div class="step">
+            <label class="check"><input type="checkbox" id="denoise"> 5. 노이즈 제거 (블러)</label>
             <label class="row sub" data-needs="denoise"><span>블러 크기 <output data-for="blur"></output></span><input type="range" id="blur" min="3" max="21" step="2"></label>
           </div>
           <div class="step">
-            <label class="row"><span>5. 이진화</span>
+            <label class="row"><span>6. 이진화</span>
               <select id="binarize">
                 <option value="none">사용 안 함</option>
                 <option value="fixed">고정 임계값</option>
@@ -109,7 +121,7 @@
             <label class="row sub" data-needs="binarize:adaptive"><span>Block Size <output data-for="block_size"></output></span><input type="range" id="block_size" min="3" max="101" step="2"></label>
             <label class="row sub" data-needs="binarize:adaptive"><span>C <output data-for="c"></output></span><input type="range" id="c" min="0" max="30" step="1"></label>
           </div>
-          <label class="check step"><input type="checkbox" id="crop"> 6. 글자 영역만 잘라내기</label>
+          <label class="check step"><input type="checkbox" id="crop"> 7. 글자 영역만 잘라내기</label>
         </div>
       </section>
 
