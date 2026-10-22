@@ -251,6 +251,12 @@ body.no-word-list #wordListCard { display: none; }
 .step .row { margin-bottom: 6px; }
 .sub { padding-left: 24px; }
 .sub[hidden] { display: none; }
+.color-pick { display: flex; align-items: center; gap: 8px; }
+.color-pick input[type="color"] { width: 36px; height: 28px; padding: 0; border: 1px solid var(--border); border-radius: 6px; background: none; cursor: pointer; }
+.color-pick code { font-size: 12px; color: var(--muted); }
+.small-btn { padding: 3px 10px; font-size: 13px; margin-left: auto; }
+.small-btn.active { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
+.preview.picking canvas { cursor: crosshair; outline: 2px solid var(--accent); }
 
 /* ---------- 영역 선택 ---------- */
 .region-dialog {

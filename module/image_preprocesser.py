@@ -29,6 +29,25 @@ def upscale(img: Image.Image | np.ndarray, scale: float = 1) -> np.ndarray:
     return cv2.resize(arr, None, fx=scale, fy=scale, interpolation=cv2.INTER_CUBIC)
 
 
+def parse_hex_color(color: str) -> tuple[int, int, int]:
+    """'#ff8800' → (255, 136, 0)"""
+    text = color.strip().lstrip("#")
+    if len(text) != 6 or any(ch not in "0123456789abcdefABCDEF" for ch in text):
+        raise ValueError(f"색은 #RRGGBB 형식이어야 합니다: {color}")
+    return int(text[0:2], 16), int(text[2:4], 16), int(text[4:6], 16)
+
+
+def extract_color(arr: np.ndarray, color: tuple[int, int, int], tolerance: int = 30) -> np.ndarray:
+    """지정한 색(글자 색)인 픽셀만 흰색, 나머지는 전부 검정인 흑백 이미지
+
+    R, G, B 각각의 차이가 tolerance 이하면 같은 색으로 봄 (0이면 정확히 같은 색만).
+    캡처 화면은 글자 가장자리가 배경과 섞여(안티에일리어싱) 색이 조금씩 달라서 약간의 허용 오차가 필요함.
+    """
+    rgb = cv2.cvtColor(arr, cv2.COLOR_GRAY2RGB) if is_gray(arr) else arr
+    diff = np.abs(rgb.astype(np.int16) - np.array(color, dtype=np.int16)).max(axis=2)
+    return np.where(diff <= tolerance, 255, 0).astype(np.uint8)
+
+
 def to_grayscale(arr: np.ndarray) -> np.ndarray:
     """흑백(회색조) 변환. 색 정보를 버리고 밝기만 남김"""
     return arr if is_gray(arr) else cv2.cvtColor(arr, cv2.COLOR_RGB2GRAY)

@@ -7,15 +7,15 @@ const $ = (id) => document.getElementById(id);
 const HISTORY_MAX = 50;
 const SETTINGS_KEY = "script-reader-settings";
 // 전처리 단계별 설정 (서버의 pipeline.DEFAULT_PREPROCESS와 같은 이름)
-const PRE_NUMBERS = ["scale", "blur", "threshold", "block_size", "c"];
-const PRE_FLAGS = ["grayscale", "invert", "denoise", "crop"];
-const PRE_CHOICES = ["binarize"];
+const PRE_NUMBERS = ["scale", "color_tolerance", "blur", "threshold", "block_size", "c"];
+const PRE_FLAGS = ["color_filter", "grayscale", "invert", "denoise", "crop"];
+const PRE_CHOICES = ["text_color", "binarize"];
 
 const state = {
   config: null,
   settings: {
     engine: "RapidOCR", interval: 1000, fontSize: 28, showFurigana: true, showWordList: true,
-    preEnabled: false, scale: 2, grayscale: false, invert: false, denoise: false, blur: 3,
+    preEnabled: false, scale: 2, color_filter: false, text_color: "#ffffff", color_tolerance: 30, grayscale: false, invert: false, denoise: false, blur: 3,
     binarize: "none", threshold: 150, block_size: 11, c: 3, crop: false,
   },
   stream: null,
@@ -28,6 +28,7 @@ const state = {
   ticker: null,
   lastImage: null,       // 마지막으로 서버에 보낸 이미지 (설정을 바꾸면 이걸로 다시 인식)
   rerunPending: false,
+  pickingColor: false,   // "화면에서 고르기" 중이면 캡처 영역 이미지를 클릭해 글자 색을 고름
   previewView: "processed", // 전처리를 켰을 때 캡처 영역에 보여줄 이미지: "processed"(전처리 결과) 또는 "raw"(원본)
 };
 
@@ -514,6 +515,8 @@ function applySettingsToUi() {
   $("preBox").classList.toggle("on", s.preEnabled);
   for (const k of [...PRE_NUMBERS, ...PRE_FLAGS, ...PRE_CHOICES]) $(k).disabled = !s.preEnabled;
   for (const k of PRE_NUMBERS) document.querySelector(`output[data-for="${k}"]`).textContent = s[k];
+  $("textColorOut").textContent = s.text_color;
+  $("pickColorBtn").disabled = !s.preEnabled;
   // 세부 값은 그 단계를 켰을 때만 보임 (data-needs="denoise" 또는 "binarize:fixed" 형태)
   for (const el of document.querySelectorAll("[data-needs]")) {
     const [key, value] = el.dataset.needs.split(":");
@@ -571,6 +574,70 @@ function bindSettings() {
   applySettingsToUi();
 }
 
+// ---------------------------------------------------------------- 글자 색 고르기
+// "화면에서 고르기"를 누른 뒤 캡처 영역(원본) 이미지를 클릭하면 그 픽셀 색을 글자 색으로 지정
+function setPicking(on) {
+  state.pickingColor = on;
+  $("pickColorBtn").classList.toggle("active", on);
+  $("pickColorBtn").textContent = on ? "클릭해서 고르기… (취소)" : "화면에서 고르기";
+  $("preview").classList.toggle("picking", on);
+  if (on) state.previewView = "raw";  // 전처리 결과가 아니라 원본 색에서 골라야 함
+  updatePreview();
+}
+
+// 미리보기는 축소되어 보여서 가는 글자를 정확히 찍기 어려움.
+// 그래서 클릭한 곳 주변(radius) 픽셀 중 배경색(이미지에서 가장 흔한 색)과 가장 다른 색을 글자 색으로 고름
+function pickTextColor(canvas, x, y, radius) {
+  const ctx = canvas.getContext("2d");
+  const all = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+  const counts = new Map();
+  const step = Math.max(1, Math.floor(all.length / 4 / 20000)) * 4;
+  let bg = [0, 0, 0], best = 0;
+  for (let i = 0; i < all.length; i += step) {
+    const key = (all[i] >> 3) << 10 | (all[i + 1] >> 3) << 5 | (all[i + 2] >> 3);
+    const n = (counts.get(key) || 0) + 1;
+    counts.set(key, n);
+    if (n > best) { best = n; bg = [all[i], all[i + 1], all[i + 2]]; }
+  }
+  const x0 = Math.max(0, x - radius), y0 = Math.max(0, y - radius);
+  const w = Math.min(canvas.width, x + radius + 1) - x0, h = Math.min(canvas.height, y + radius + 1) - y0;
+  const area = ctx.getImageData(x0, y0, w, h).data;
+  let pick = [area[0], area[1], area[2]], far = -1;
+  for (let i = 0; i < area.length; i += 4) {
+    const d = Math.max(Math.abs(area[i] - bg[0]), Math.abs(area[i + 1] - bg[1]), Math.abs(area[i + 2] - bg[2]));
+    if (d > far) { far = d; pick = [area[i], area[i + 1], area[i + 2]]; }
+  }
+  return pick;
+}
+
+function bindColorPicker() {
+  $("pickColorBtn").addEventListener("click", () => {
+    if (!$("previewCanvas").classList.contains("on")) {
+      setMeta("먼저 화면 공유를 시작하거나 이미지를 열어 주세요.", true);
+      return;
+    }
+    setPicking(!state.pickingColor);
+  });
+  $("previewCanvas").addEventListener("click", (e) => {
+    if (!state.pickingColor) return;
+    const canvas = $("previewCanvas");
+    const b = canvas.getBoundingClientRect();
+    const x = Math.min(canvas.width - 1, Math.floor((e.clientX - b.left) * canvas.width / b.width));
+    const y = Math.min(canvas.height - 1, Math.floor((e.clientY - b.top) * canvas.height / b.height));
+    const [r, g, bl] = pickTextColor(canvas, x, y, Math.ceil(canvas.width / b.width) * 2);
+    const hex = "#" + [r, g, bl].map((v) => v.toString(16).padStart(2, "0")).join("");
+    $("text_color").value = hex;
+    state.settings.text_color = hex;
+    state.settings.color_filter = true;
+    $("color_filter").checked = true;
+    saveSettings();
+    setPicking(false);
+    state.previewView = "processed";  // 고른 색으로 추출한 결과를 바로 보여줌
+    applySettingsToUi();
+    rerun();
+  });
+}
+
 // ---------------------------------------------------------------- 시작
 async function init() {
   loadSettings();
@@ -590,6 +657,7 @@ async function init() {
   $("pauseBtn").addEventListener("click", togglePause);
   $("clearHistory").addEventListener("click", () => { state.history = []; renderHistory(); });
   $("wcClose").addEventListener("click", hideWordCard);
+  bindColorPicker();
   $("viewSwitch").addEventListener("click", (e) => {
     const btn = e.target.closest(".seg");
     if (!btn) return;
