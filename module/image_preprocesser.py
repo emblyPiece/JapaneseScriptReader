@@ -38,14 +38,14 @@ def parse_hex_color(color: str) -> tuple[int, int, int]:
 
 
 def extract_color(arr: np.ndarray, color: tuple[int, int, int], tolerance: int = 30) -> np.ndarray:
-    """지정한 색(글자 색)인 픽셀만 흰색, 나머지는 전부 검정인 흑백 이미지
+    """지정한 색(글자 색)인 픽셀만 검정, 나머지는 전부 흰색인 흑백 이미지 (OCR이 잘 읽는 흰 배경 + 검정 글자)
 
     R, G, B 각각의 차이가 tolerance 이하면 같은 색으로 봄 (0이면 정확히 같은 색만).
     캡처 화면은 글자 가장자리가 배경과 섞여(안티에일리어싱) 색이 조금씩 달라서 약간의 허용 오차가 필요함.
     """
     rgb = cv2.cvtColor(arr, cv2.COLOR_GRAY2RGB) if is_gray(arr) else arr
     diff = np.abs(rgb.astype(np.int16) - np.array(color, dtype=np.int16)).max(axis=2)
-    return np.where(diff <= tolerance, 255, 0).astype(np.uint8)
+    return np.where(diff <= tolerance, 0, 255).astype(np.uint8)
 
 
 def to_grayscale(arr: np.ndarray) -> np.ndarray:

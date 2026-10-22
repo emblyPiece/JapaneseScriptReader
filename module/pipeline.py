@@ -11,7 +11,7 @@ from module import image_preprocesser, ocr_module, yomikata_module, dictionary_l
 # 단계마다 따로 켜고 끔. 실행 순서: 확대 → 글자 색 추출 → 흑백 → 색 반전 → 노이즈 제거 → 이진화 → 글자 영역 자르기
 DEFAULT_PREPROCESS = {
     "scale": 2,                 # 확대 배율 (1이면 확대 안 함)
-    "color_filter": False,      # 글자 색 추출: text_color인 픽셀만 흰색, 나머지는 검정
+    "color_filter": False,      # 글자 색 추출: text_color인 픽셀만 검정, 나머지는 흰색
     "text_color": "#ffffff",    #   └ 글자 색 (#RRGGBB)
     "color_tolerance": 30,      #   └ 허용 오차 (R, G, B 각각의 최대 차이. 0이면 정확히 같은 색만)
     "grayscale": False,         # 흑백(회색조) 변환

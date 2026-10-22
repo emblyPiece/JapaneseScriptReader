@@ -284,18 +284,21 @@ function updatePreview() {
 async function toggleShare() {
   if (state.stream) return stopShare();
   if (!navigator.mediaDevices?.getDisplayMedia) {
-    setMeta("이 브라우저는 화면 공유를 지원하지 않습니다. Chrome 또는 Firefox 최신 버전에서 열어 주세요.", true);
+    setMeta("이 브라우저는 화면 공유를 지원하지 않습니다. Chrome, Edge 같은 Chromium 계열 브라우저 최신 버전에서 열어 주세요.", true);
     return;
   }
   try {
-    state.stream = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: 5 }, audio: false });
+    // cursor: "never" → 마우스 커서를 영상에 그리지 않도록 요청. 지원하지 않는 환경에서는 무시되고 커서가 함께 찍힘
+    state.stream = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: 5, cursor: "never" }, audio: false });
   } catch (e) {
     if (e.name !== "NotAllowedError") setMeta(`화면 공유를 시작하지 못했습니다: ${e.message}`, true);
     return;
   }
   const video = $("video");
   video.srcObject = state.stream;
-  state.stream.getVideoTracks()[0].addEventListener("ended", stopShare);
+  const track = state.stream.getVideoTracks()[0];
+  track.addEventListener("ended", stopShare);
+  $("cursorNote").hidden = track.getSettings().cursor === "never";
   await video.play();
   await waitForFrame(video);
 
@@ -325,6 +328,7 @@ function stopShare() {
   $("shareBtn").textContent = "화면 공유 시작";
   $("regionBtn").disabled = true;
   $("pauseBtn").disabled = true;
+  $("cursorNote").hidden = true;
   $("previewCanvas").classList.remove("on");
   updatePreview();
   if ($("regionDialog").open) $("regionDialog").close();
