@@ -6,14 +6,17 @@
 const $ = (id) => document.getElementById(id);
 const HISTORY_MAX = 50;
 const SETTINGS_KEY = "script-reader-settings";
-const PRE_NUMBERS = ["scale", "blur", "block_size", "c"];
-const PRE_FLAGS = ["binarize", "crop"];
+// 전처리 단계별 설정 (서버의 pipeline.DEFAULT_PREPROCESS와 같은 이름)
+const PRE_NUMBERS = ["scale", "blur", "threshold", "block_size", "c"];
+const PRE_FLAGS = ["grayscale", "invert", "denoise", "crop"];
+const PRE_CHOICES = ["binarize"];
 
 const state = {
   config: null,
   settings: {
     engine: "RapidOCR", interval: 1000, fontSize: 28, showFurigana: true, showWordList: true,
-    preEnabled: false, scale: 2, binarize: false, crop: true, blur: 9, block_size: 7, c: 4,
+    preEnabled: false, scale: 2, grayscale: false, invert: false, denoise: false, blur: 3,
+    binarize: "none", threshold: 150, block_size: 11, c: 3, crop: false,
   },
   stream: null,
   region: null,          // 공유 화면 기준 {x, y, w, h} (실제 픽셀). null이면 전체
@@ -32,6 +35,8 @@ const state = {
 function loadSettings() {
   try {
     const saved = JSON.parse(localStorage.getItem(SETTINGS_KEY) || "{}");
+    // 예전 버전은 이진화를 켜기/끄기(true/false)로 저장했음 → 방식 이름으로 바꿈
+    if (typeof saved.binarize === "boolean") saved.binarize = saved.binarize ? "adaptive" : "none";
     Object.assign(state.settings, saved);
   } catch { /* 저장소를 못 쓰는 환경이면 기본값 사용 */ }
 }
@@ -209,6 +214,7 @@ function ocrUrl(force) {
     q.set("pre", "1");
     for (const k of PRE_NUMBERS) q.set(k, s[k]);
     for (const k of PRE_FLAGS) q.set(k, s[k] ? "1" : "0");
+    for (const k of PRE_CHOICES) q.set(k, s[k]);
     q.set("preview", "1");
   }
   if (force) q.set("force", "1");
@@ -506,10 +512,13 @@ function applySettingsToUi() {
   document.body.classList.toggle("no-furigana", !s.showFurigana);
   document.body.classList.toggle("no-word-list", !s.showWordList);
   $("preBox").classList.toggle("on", s.preEnabled);
-  for (const k of [...PRE_NUMBERS, ...PRE_FLAGS]) $(k).disabled = !s.preEnabled;
+  for (const k of [...PRE_NUMBERS, ...PRE_FLAGS, ...PRE_CHOICES]) $(k).disabled = !s.preEnabled;
   for (const k of PRE_NUMBERS) document.querySelector(`output[data-for="${k}"]`).textContent = s[k];
-  // 이진화 세부 값은 이진화나 자르기를 할 때만 쓰임
-  for (const k of ["blur", "block_size", "c"]) $(k).disabled = !s.preEnabled || !(s.binarize || s.crop);
+  // 세부 값은 그 단계를 켰을 때만 보임 (data-needs="denoise" 또는 "binarize:fixed" 형태)
+  for (const el of document.querySelectorAll("[data-needs]")) {
+    const [key, value] = el.dataset.needs.split(":");
+    el.hidden = value === undefined ? !s[key] : s[key] !== value;
+  }
   if (!s.preEnabled) showProcessed(null); else updatePreview();
 }
 
@@ -535,6 +544,7 @@ function bindSettings() {
   $("preEnabled").checked = s.preEnabled;
   for (const k of PRE_NUMBERS) $(k).value = s[k];
   for (const k of PRE_FLAGS) $(k).checked = s[k];
+  for (const k of PRE_CHOICES) $(k).value = s[k];
 
   const update = (key, value, { again = false } = {}) => {
     s[key] = value;
@@ -552,6 +562,7 @@ function bindSettings() {
   $("showWordList").addEventListener("change", (e) => update("showWordList", e.target.checked));
   $("preEnabled").addEventListener("change", (e) => update("preEnabled", e.target.checked, { again: true }));
   for (const k of PRE_FLAGS) $(k).addEventListener("change", (e) => update(k, e.target.checked, { again: true }));
+  for (const k of PRE_CHOICES) $(k).addEventListener("change", (e) => update(k, e.target.value, { again: true }));
   for (const k of PRE_NUMBERS) {
     // 슬라이더를 끄는 동안은 숫자만 갱신하고, 손을 뗐을 때 다시 인식
     $(k).addEventListener("input", (e) => update(k, Number(e.target.value)));
