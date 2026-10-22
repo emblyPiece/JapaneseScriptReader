@@ -81,6 +81,7 @@
           <img class="processed" id="processedImg" alt="전처리 결과 (OCR에 들어간 이미지)" hidden>
           <p class="muted small" id="previewEmpty">화면 공유를 시작하면 선택한 영역이 보입니다.</p>
         </div>
+        <p class="muted small" id="cursorNote" hidden>이 환경에서는 마우스 커서가 함께 캡처됩니다. 읽는 동안에는 커서를 캡처 영역 밖에 두세요.</p>
       </section>
 
       <section class="card settings pre" id="preBox">
@@ -91,7 +92,7 @@
           <p class="muted small pre-order">위에서 아래 순서대로, 켠 단계만 적용됩니다.</p>
           <label class="row step"><span>1. 확대 배율 <output data-for="scale"></output></span><input type="range" id="scale" min="1" max="4" step="1"></label>
           <div class="step">
-            <label class="check"><input type="checkbox" id="color_filter"> <span>2. 글자 색 추출 <span class="muted">(이 색만 흰색, 나머지는 검정)</span></span></label>
+            <label class="check"><input type="checkbox" id="color_filter"> <span>2. 글자 색 추출 <span class="muted">(이 색만 검정, 나머지는 흰색)</span></span></label>
             <div class="row sub color-row" data-needs="color_filter">
               <span>글자 색</span>
               <div class="color-pick">
