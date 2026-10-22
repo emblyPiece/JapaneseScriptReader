@@ -63,16 +63,25 @@ def run_ocr(image_bytes: bytes, query: dict) -> dict:
         return result
 
 
-def run_restore(text: str) -> dict:
-    """OCR 문장 → AI로 교정한 문장과 그 읽기 분석"""
+def call_ai(func, *args):
     try:
-        restored = ai_restore.restore(text)
+        return func(*args)
     except Exception as e:
         # 키가 틀렸을 때 등은 SDK마다 예외 이름이 같음 (anthropic/openai 모두 AuthenticationError)
         if type(e).__name__ == "AuthenticationError":
             raise ValueError("AI API 키가 올바르지 않습니다. 키를 다시 확인해 주세요.") from e
         raise
+
+
+def run_restore(text: str) -> dict:
+    """OCR 문장 → AI로 교정한 문장과 그 읽기 분석"""
+    restored = call_ai(ai_restore.restore, text)
     return {"text": restored, "original": text, "changed": restored != text, "lines": pipeline.analyze_lines(restored)}
+
+
+def run_translate(text: str, language: str) -> dict:
+    """일본어 문장 → AI 번역"""
+    return {"text": call_ai(ai_restore.translate, text, language), "language": language}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -126,12 +135,15 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         url = urlparse(self.path)
-        if url.path in ("/api/ai", "/api/restore"):
+        if url.path in ("/api/ai", "/api/restore", "/api/translate"):
             try:
                 data = self.read_json()
                 if url.path == "/api/ai":
                     return self.send_json(ai_restore.update_config(
                         data.get("provider"), data.get("api_key"), data.get("model"), bool(data.get("clear_key"))))
+                if url.path == "/api/translate":
+                    return self.send_json(run_translate(str(data.get("text", "")),
+                                                        str(data.get("language") or ai_restore.DEFAULT_LANGUAGE)))
                 return self.send_json(run_restore(str(data.get("text", ""))))
             except Exception as e:
                 traceback.print_exc()

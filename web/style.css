@@ -173,7 +173,8 @@ body.no-furigana .history rt { visibility: hidden; }
 .meta { margin-top: 8px; font-size: 12px; color: var(--muted); min-height: 1em; }
 .meta.error { color: var(--err); }
 #aiStatus { margin-top: 2px; }
-#aiStatus:empty { display: none; }
+#aiStatus:empty, #trStatus:empty { display: none; }
+#aiStatus, #trStatus { margin-top: 2px; }
 
 /* ---------- 단어 카드 ---------- */
 .word-card { border-color: var(--accent); }
@@ -270,6 +271,8 @@ body.no-word-list #wordListCard { display: none; }
 }
 .ai-original { margin: 10px 0 0; padding-top: 8px; border-top: 1px dashed var(--border); font-size: 15px; }
 .ai-original .jp-line { margin-left: 6px; }
+.translation { margin: 10px 0 0; padding-top: 8px; border-top: 1px dashed var(--border); font-size: 17px; white-space: pre-line; }
+#history .translation { margin-top: 4px; padding-top: 0; border-top: 0; font-size: 13px; color: var(--muted); }
 
 /* ---------- 영역 선택 ---------- */
 .region-dialog {

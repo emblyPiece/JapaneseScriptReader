@@ -61,15 +61,18 @@ pip install manga-ocr
 - 전처리를 켜면 오른쪽 **캡처 영역** 칸에 OCR에 실제로 들어간 이미지(전처리 결과)가 보여서 값을 조절하며 확인할 수 있습니다. 칸 위의 `전처리 결과 / 원본` 버튼으로 원본과 번갈아 볼 수 있습니다. 값을 바꾸면 마지막 이미지를 바로 다시 인식합니다.
 - RapidOCR은 대부분 전처리 없이도 잘 읽습니다. 샘플 4장에서 확대+자르기를 했을 때 1장은 오히려 글자가 중복 인식됐으니, 필요할 때만 켜는 것을 권합니다.
 
-## AI 문장 복원 (선택)
-OCR이 잘못 읽거나 빠뜨린 글자를 AI로 바로잡습니다. 기본은 꺼져 있습니다.
-1. 오른쪽 **AI 문장 복원**에서 서비스(Claude 또는 ChatGPT)를 고르고 자신의 API 키를 넣고 **저장**합니다.
+## AI 문장 복원·번역 (선택)
+OCR이 잘못 읽거나 빠뜨린 글자를 AI로 바로잡고, 문장을 번역합니다. 교정과 번역은 따로 켜고 끌 수 있고 기본은 둘 다 꺼져 있습니다.
+1. 오른쪽 **AI 문장 복원·번역**에서 서비스(Claude 또는 ChatGPT)를 고르고 자신의 API 키를 넣고 **저장**합니다.
    - Claude 키: https://console.anthropic.com/ , ChatGPT(OpenAI) 키: https://platform.openai.com/api-keys
    - 키는 이 PC의 `~/.config/script-reader/ai.json`(본인만 읽기 가능)에만 저장되고 프로젝트 폴더나 브라우저에는 저장되지 않습니다. 환경 변수 `ANTHROPIC_API_KEY` / `OPENAI_API_KEY`가 있으면 그것도 씁니다.
 2. 모델을 고릅니다. **목록 불러오기**를 누르면 그 키로 쓸 수 있는 모델이 나옵니다. Claude 기본값은 `claude-opus-5-5`이고, 더 싸고 빠르게 쓰려면 `claude-haiku-5-5`를 고르면 됩니다. ChatGPT는 목록을 불러오면 대표 모델을 골라 둡니다.
 3. **새 문장을 AI로 교정**을 켭니다. 새 문장이 인식되면 OCR 결과가 먼저 뜨고, AI 교정 결과가 오면 그 문장(후리가나, 사전 링크 포함)으로 바뀝니다. 고친 곳이 있으면 아래에 **OCR 원문**이 함께 보입니다.
 - AI에게는 비슷하게 생긴 글자 오인식(ソ/ン, 一/ー 등), 빠지거나 중복된 글자만 고치고 내용을 지어내거나 의역하지 말라고 지시합니다. 확신이 없으면 원문을 그대로 돌려받습니다.
-- 새 문장마다 API 요청을 한 번 보내므로 쓴 만큼 요금이 나갑니다. 같은 문장은 다시 요청하지 않습니다.
+4. **새 문장을 AI로 번역**을 켜고 **번역할 언어**(한국어 기본, English, 简体中文, 繁體中文)를 고릅니다. 번역은 문장 바로 아래에 보이고, **이전 문장**에도 함께 남습니다.
+   - 교정도 켜져 있으면 교정이 끝난 뒤 교정한 문장을 번역합니다. 교정이 실패하면 OCR 문장을 번역합니다.
+   - 번역은 교정과 같은 서비스·키·모델을 씁니다.
+- 켠 기능마다 새 문장당 API 요청을 한 번 보내므로 쓴 만큼 요금이 나갑니다. 같은 문장은 다시 요청하지 않습니다.
 
 ## 구성
 | 역할 | 사용 기술 | 이유 |
@@ -86,6 +89,6 @@ OCR이 잘못 읽거나 빠뜨린 글자를 AI로 바로잡습니다. 기본은 
 ## 파일
 - `compare_ocr.py` 설치된 OCR 엔진 결과·속도 비교
 - `main.py` 실행 진입점 / `web_server.py` 로컬 서버 / `web/` 화면(index.html, style.css, app.js)
-- `module/ai_restore.py` AI 문장 복원 (Claude / ChatGPT 호출, API 키 저장)
+- `module/ai_restore.py` AI 문장 복원·번역 (Claude / ChatGPT 호출, API 키 저장)
 - `module/pipeline.py` 이미지 → (전처리) → OCR → 읽기 분석을 한 번에 처리
 - `module/ocr_module.py`, `module/yomikata_module.py`, `module/dictionary_links.py`, `module/image_preprocesser.py` 기존 백엔드 (`image_preprocesser.py`는 전처리 단계별 함수)

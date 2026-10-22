@@ -1,8 +1,9 @@
-"""AI 문장 복원 (선택 기능): OCR이 잘못 읽거나 빠뜨린 글자를 AI(Claude 또는 ChatGPT)로 바로잡음
+"""AI 문장 복원·번역 (선택 기능): OCR이 잘못 읽거나 빠뜨린 글자를 AI(Claude 또는 ChatGPT)로 바로잡고, 원하면 번역까지 함
 
 - API 키는 사용자가 직접 넣고, 이 PC의 설정 파일(~/.config/script-reader/ai.json, 본인만 읽기 가능)에만 저장됨.
   저장소(프로젝트 폴더)에는 저장하지 않음.
 - AI에게는 "OCR 오류만 고치고 내용을 지어내지 말라"고 지시하고, 확신이 없으면 원문을 그대로 돌려받음.
+- 번역은 복원과 같은 서비스·키·모델을 씀.
 - 같은 문장은 다시 요청하지 않도록 최근 결과를 기억함.
 """
 import importlib.util
@@ -35,6 +36,23 @@ SYSTEM_PROMPT = """너는 게임/비주얼 노벨 화면을 OCR로 읽은 일본
 - 확신이 없는 부분 고치기 (애매하면 원문 그대로 둔다)
 
 줄바꿈은 원문과 같게 유지한다. 교정한 대사 본문만 출력하고 다른 말은 쓰지 않는다. 고칠 것이 없으면 원문을 그대로 출력한다."""
+
+TRANSLATE_PROMPT = """너는 게임/비주얼 노벨 화면을 OCR로 읽은 일본어 대사를 {language}로 번역한다.
+
+- 대사의 말투와 뉘앙스를 살려 자연스러운 {language} 문장으로 옮긴다.
+- 인명·고유명사는 발음대로 옮긴다.
+- 줄바꿈은 원문과 같게 유지한다.
+- OCR 오류로 일부 글자가 깨져 있으면 문맥상 가장 그럴듯한 뜻으로 번역한다.
+- 번역문만 출력하고 설명, 원문, 따옴표는 붙이지 않는다."""
+
+# 번역할 수 있는 언어: 코드 → 프롬프트와 화면에 쓰는 이름
+LANGUAGES = {
+    "ko": "한국어",
+    "en": "English",
+    "zh-Hans": "简体中文",
+    "zh-Hant": "繁體中文",
+}
+DEFAULT_LANGUAGE = "ko"
 
 CONFIG_PATH = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "script-reader" / "ai.json"
 
@@ -88,7 +106,8 @@ def public_config() -> dict:
             "key_hint": key_hint(key) if key else ("환경 변수" if env_key(p) else ""),
             "model": cfg["models"].get(p) or default_model,
         }
-    return {"provider": cfg["provider"], "providers": providers, "claude_models": CLAUDE_MODELS}
+    return {"provider": cfg["provider"], "providers": providers, "claude_models": CLAUDE_MODELS,
+            "languages": LANGUAGES, "default_language": DEFAULT_LANGUAGE}
 
 
 def update_config(provider: str | None = None, api_key: str | None = None, model: str | None = None,
@@ -135,14 +154,15 @@ def list_models(provider: str) -> list[str]:
     return [m for m in ids if (m.startswith("gpt-") or m[:1] == "o" and m[1:2].isdigit()) and not any(s in m for s in skip)]
 
 
-def _restore_claude(text: str, key: str, model: str) -> str:
+def _ask_claude(system: str, text: str, key: str, model: str) -> str | None:
+    """거절당하면 None"""
     client = _claude_client(key)
     common = dict(
         model=model,
         max_tokens=4096,
-        system=SYSTEM_PROMPT,
+        system=system,
         messages=[{"role": "user", "content": text}],
-        output_config={"effort": "low"},  # 짧은 교정 작업이라 깊게 생각할 필요 없음 → 빠르고 저렴하게
+        output_config={"effort": "low"},  # 짧은 교정·번역 작업이라 깊게 생각할 필요 없음 → 빠르고 저렴하게
     )
     if model.startswith(("claude-opus-5", "claude-sonnet-5-5")):
         # 안전 필터가 거절하면 서버가 다른 모델로 자동으로 다시 시도
@@ -150,38 +170,52 @@ def _restore_claude(text: str, key: str, model: str) -> str:
     else:
         response = client.messages.create(**common)
     if response.stop_reason == "refusal":
-        return text
+        return None
     return "".join(b.text for b in response.content if b.type == "text").strip()
 
 
-def _restore_openai(text: str, key: str, model: str) -> str:
+def _ask_openai(system: str, text: str, key: str, model: str) -> str | None:
     response = _openai_client(key).chat.completions.create(
         model=model,
-        messages=[{"role": "system", "content": SYSTEM_PROMPT}, {"role": "user", "content": text}],
+        messages=[{"role": "system", "content": system}, {"role": "user", "content": text}],
     )
     return (response.choices[0].message.content or "").strip()
 
 
-def restore(text: str) -> str:
-    """OCR 문장 → 교정한 문장. 키가 없거나 모델이 정해지지 않았으면 ValueError"""
+def _ask(task: str, system: str, text: str) -> str | None:
+    """설정된 서비스·모델로 요청. task는 캐시를 작업별로 나누는 이름. 키가 없거나 모델이 정해지지 않았으면 ValueError"""
     cfg = load_config()
     provider = cfg["provider"]
     key = cfg["keys"].get(provider, "") or env_key(provider)
     model = cfg["models"].get(provider) or PROVIDERS[provider][2]
     if not key:
-        raise ValueError("AI API 키가 없습니다. 설정의 'AI 문장 복원'에서 키를 넣어 주세요.")
+        raise ValueError("AI API 키가 없습니다. 설정의 'AI 문장 복원·번역'에서 키를 넣어 주세요.")
     if not model:
         raise ValueError("AI 모델을 골라 주세요.")
 
-    cache_key = (provider, model, text)
+    cache_key = (task, provider, model, text)
     with _lock:
         if cache_key in _cache:
             _cache.move_to_end(cache_key)
             return _cache[cache_key]
-    restored = (_restore_claude if provider == PROVIDER_CLAUDE else _restore_openai)(text, key, model)
-    restored = restored or text  # 빈 응답이면 원문 유지
+    answer = (_ask_claude if provider == PROVIDER_CLAUDE else _ask_openai)(system, text, key, model)
     with _lock:
-        _cache[cache_key] = restored
+        _cache[cache_key] = answer
         while len(_cache) > CACHE_MAX:
             _cache.popitem(last=False)
-    return restored
+    return answer
+
+
+def restore(text: str) -> str:
+    """OCR 문장 → 교정한 문장. 거절당하거나 빈 응답이면 원문 그대로"""
+    return _ask("restore", SYSTEM_PROMPT, text) or text
+
+
+def translate(text: str, language: str = DEFAULT_LANGUAGE) -> str:
+    """일본어 문장 → language로 번역한 문장. 거절당하거나 빈 응답이면 ValueError"""
+    if language not in LANGUAGES:
+        raise ValueError(f"알 수 없는 번역 언어: {language}")
+    answer = _ask(f"translate:{language}", TRANSLATE_PROMPT.format(language=LANGUAGES[language]), text)
+    if not answer:
+        raise ValueError("AI가 이 문장을 번역하지 않았습니다.")
+    return answer
