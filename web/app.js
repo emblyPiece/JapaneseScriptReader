@@ -17,6 +17,7 @@ const state = {
     engine: "RapidOCR", interval: 1000, fontSize: 28, showFurigana: true, showWordList: true,
     preEnabled: false, scale: 2, color_filter: false, text_color: "#ffffff", color_tolerance: 30, grayscale: false, invert: false, denoise: false, blur: 3,
     binarize: "none", threshold: 150, block_size: 11, c: 3, crop: false, pad_x: 15, pad_y: 15,
+    aiEnabled: false,
   },
   stream: null,
   region: null,          // 공유 화면 기준 {x, y, w, h} (실제 픽셀). null이면 전체
@@ -30,6 +31,8 @@ const state = {
   rerunPending: false,
   pickingColor: false,   // "화면에서 고르기" 중이면 캡처 영역 이미지를 클릭해 글자 색을 고름
   previewView: "processed", // 전처리를 켰을 때 캡처 영역에 보여줄 이미지: "processed"(전처리 결과) 또는 "raw"(원본)
+  ai: null,              // 서버의 AI 설정 (/api/ai). 키는 일부만 들어 있음
+  restoreSeq: 0,         // AI 교정 요청 번호. 응답이 늦게 와서 그 사이 새 문장이 나왔으면 버림
 };
 
 // ---------------------------------------------------------------- 설정 저장
@@ -121,19 +124,142 @@ function showResult(result, source) {
     setMeta(state.current ? `${meta} · 글자 없음 (이전 문장 유지)` : `${meta} · 글자를 찾지 못했습니다`);
     return;
   }
-  if (state.current && state.current.text === result.text) {
+  // AI로 교정한 문장이면 OCR 원문(original)끼리 비교
+  if (state.current && (state.current.original ?? state.current.text) === result.text) {
     setMeta(meta);
     return;
   }
   if (state.current) pushHistory(state.current);
-  state.current = result;
+  showCurrent(result);
+  setMeta(meta);
+  $("aiStatus").textContent = "";
+  if (state.settings.aiEnabled) restoreWithAi(result);
+}
 
+function showCurrent(result) {
+  state.current = result;
   $("emptyState").hidden = true;
   $("sentence").hidden = false;
   renderLines($("sentence"), result.lines);
   renderWordTable(result.lines);
   hideWordCard();
-  setMeta(meta);
+  // AI가 고친 문장이면 아래에 OCR 원문을 함께 보여줌
+  $("aiOriginal").hidden = !result.original;
+  $("aiOriginalText").textContent = result.original || "";
+}
+
+// ---------------------------------------------------------------- AI 문장 복원
+function setAiStatus(text, isError = false) {
+  $("aiStatus").textContent = text;
+  $("aiStatus").classList.toggle("error", isError);
+}
+
+// 화면에는 OCR 결과를 먼저 보여주고, AI 교정 결과가 오면 그 문장(읽기·사전 링크 포함)으로 바꿈
+async function restoreWithAi(result) {
+  const seq = ++state.restoreSeq;
+  setAiStatus("AI 교정 중…");
+  try {
+    const data = await postJson("/api/restore", { text: result.text });
+    if (seq !== state.restoreSeq || state.current !== result) return;  // 그 사이 다음 문장이 나옴
+    if (data.changed) showCurrent({ ...result, text: data.text, lines: data.lines, original: result.text });
+    setAiStatus(data.changed ? `AI 교정됨 · ${aiLabel()}` : `AI: 고칠 곳 없음 · ${aiLabel()}`);
+  } catch (e) {
+    if (seq === state.restoreSeq) setAiStatus(`AI 오류: ${e.message}`, true);
+  }
+}
+
+async function postJson(url, body) {
+  const res = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  const data = await res.json();
+  if (data.error) throw new Error(data.error);
+  return data;
+}
+
+function aiLabel() {
+  const p = state.ai?.providers[state.ai.provider];
+  return p ? `${p.label.split(" ")[0]} ${p.model}` : "";
+}
+
+function renderAi() {
+  const ai = state.ai;
+  const p = ai.providers[ai.provider];
+  $("aiBox").classList.toggle("on", state.settings.aiEnabled);
+  $("aiProvider").value = ai.provider;
+  $("aiKeyHint").textContent = p.has_key ? `(${p.key_hint})` : "(없음)";
+  $("aiKeyClear").disabled = !p.has_key || p.key_hint === "환경 변수";
+  $("aiModel").value = p.model;
+  $("aiModel").placeholder = ai.provider === "openai" ? "목록 불러오기를 눌러 고르세요" : "";
+  const notes = [];
+  if (!p.installed) notes.push(`파이썬 패키지가 없습니다. 터미널에서 pip install ${p.package} 후 다시 실행해 주세요.`);
+  if (!p.has_key) notes.push("API 키를 넣어야 사용할 수 있습니다.");
+  $("aiNote").textContent = notes.join(" ");
+  $("aiModelList").replaceChildren(...(ai.provider === "claude" ? ai.claude_models : []).map((m) => new Option(m)));
+}
+
+async function saveAi(change) {
+  try {
+    state.ai = await postJson("/api/ai", change);
+    renderAi();
+    return true;
+  } catch (e) {
+    $("aiNote").textContent = `저장하지 못했습니다: ${e.message}`;
+    return false;
+  }
+}
+
+async function loadAiModels() {
+  const provider = state.ai.provider;
+  $("aiNote").textContent = "모델 목록을 불러오는 중…";
+  try {
+    const res = await fetch(`/api/ai/models?provider=${provider}`);
+    const data = await res.json();
+    if (data.error) throw new Error(data.error);
+    $("aiModelList").replaceChildren(...data.models.map((m) => new Option(m)));
+    $("aiNote").textContent = `모델 ${data.models.length}개를 불러왔습니다. 모델 칸을 눌러 고르세요.`;
+    // ChatGPT는 기본 모델이 없으므로 처음에는 날짜가 붙지 않은 대표 모델을 골라 둠
+    if (!state.ai.providers[provider].model && data.models.length) {
+      const pick = data.models.find((m) => /^gpt-[\d.]+$/.test(m)) || data.models[0];
+      await saveAi({ model: pick });
+    }
+  } catch (e) {
+    $("aiNote").textContent = `모델 목록을 불러오지 못했습니다: ${e.message}`;
+  }
+}
+
+async function bindAi() {
+  try {
+    state.ai = await (await fetch("/api/ai")).json();
+  } catch {
+    return;
+  }
+  $("aiProvider").replaceChildren(...Object.entries(state.ai.providers).map(([k, p]) => new Option(p.label, k)));
+  $("aiEnabled").checked = state.settings.aiEnabled;
+  renderAi();
+
+  $("aiEnabled").addEventListener("change", (e) => {
+    state.settings.aiEnabled = e.target.checked;
+    saveSettings();
+    renderAi();
+    if (!e.target.checked) {
+      state.restoreSeq++;
+      setAiStatus("");
+    } else if (state.current && !state.current.original) {
+      restoreWithAi(state.current);  // 지금 보이는 문장부터 바로 교정
+    }
+  });
+  $("aiProvider").addEventListener("change", (e) => saveAi({ provider: e.target.value }));
+  $("aiKeySave").addEventListener("click", async () => {
+    const key = $("aiKey").value.trim();
+    if (!key) return;
+    if (await saveAi({ api_key: key })) {
+      $("aiKey").value = "";
+      loadAiModels();
+    }
+  });
+  $("aiKey").addEventListener("keydown", (e) => { if (e.key === "Enter") $("aiKeySave").click(); });
+  $("aiKeyClear").addEventListener("click", () => saveAi({ clear_key: true }));
+  $("aiModel").addEventListener("change", (e) => saveAi({ model: e.target.value }));
+  $("aiModelsLoad").addEventListener("click", loadAiModels);
 }
 
 function renderWordTable(lines) {
@@ -662,6 +788,7 @@ async function init() {
   $("clearHistory").addEventListener("click", () => { state.history = []; renderHistory(); });
   $("wcClose").addEventListener("click", hideWordCard);
   bindColorPicker();
+  bindAi();
   $("viewSwitch").addEventListener("click", (e) => {
     const btn = e.target.closest(".seg");
     if (!btn) return;

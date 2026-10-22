@@ -172,6 +172,8 @@ body.no-furigana .history rt { visibility: hidden; }
 
 .meta { margin-top: 8px; font-size: 12px; color: var(--muted); min-height: 1em; }
 .meta.error { color: var(--err); }
+#aiStatus { margin-top: 2px; }
+#aiStatus:empty { display: none; }
 
 /* ---------- 단어 카드 ---------- */
 .word-card { border-color: var(--accent); }
@@ -257,6 +259,17 @@ body.no-word-list #wordListCard { display: none; }
 .small-btn { padding: 3px 10px; font-size: 13px; margin-left: auto; }
 .small-btn.active { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
 .preview.picking canvas { cursor: crosshair; outline: 2px solid var(--accent); }
+
+.ai-options { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--border); }
+.ai:not(.on) .ai-options { opacity: .6; }
+.key-row { display: flex; gap: 6px; align-items: center; }
+.key-row .small-btn { margin-left: 0; }
+.settings input[type="password"], .settings input[list] {
+  flex: 1; min-width: 0; padding: 6px 8px; border-radius: 8px;
+  border: 1px solid var(--border); background: var(--surface-2);
+}
+.ai-original { margin: 10px 0 0; padding-top: 8px; border-top: 1px dashed var(--border); font-size: 15px; }
+.ai-original .jp-line { margin-left: 6px; }
 
 /* ---------- 영역 선택 ---------- */
 .region-dialog {

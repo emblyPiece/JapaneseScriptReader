@@ -70,6 +70,20 @@ def to_png_base64(img: Image.Image) -> str:
     return base64.b64encode(buf.getvalue()).decode("ascii")
 
 
+def analyze_lines(text: str) -> list[list[dict]]:
+    """문장 → 줄마다 단어(읽기, 사전 링크 포함) 목록"""
+    lines, current = [], []
+    for w in yomikata_module.analyze(text):
+        if w.surface == "\n":
+            lines.append(current)
+            current = []
+        else:
+            current.append(word_to_dict(w))
+    if current:
+        lines.append(current)
+    return lines
+
+
 def process_image(pil_img: Image.Image, engine: str = ocr_module.ENGINE_RAPID, preprocess_options: dict | None = None,
                   with_preview: bool = False) -> dict:
     """캡처 이미지 → (전처리) → OCR → 읽기 분석. UI에 그대로 보낼 수 있는 dict 반환: text, lines(단어 목록의 목록), preview(선택)
@@ -81,17 +95,7 @@ def process_image(pil_img: Image.Image, engine: str = ocr_module.ENGINE_RAPID, p
         target_img = preprocess(target_img, **{**DEFAULT_PREPROCESS, **preprocess_options})
     text = ocr_module.get_text(target_img, engine=engine)
 
-    lines, current = [], []
-    for w in yomikata_module.analyze(text):
-        if w.surface == "\n":
-            lines.append(current)
-            current = []
-        else:
-            current.append(word_to_dict(w))
-    if current:
-        lines.append(current)
-
-    result = {"text": text, "lines": lines}
+    result = {"text": text, "lines": analyze_lines(text)}
     if with_preview:
         result["preview"] = to_png_base64(target_img)
     return result
