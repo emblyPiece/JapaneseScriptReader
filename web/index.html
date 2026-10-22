@@ -88,15 +88,28 @@
         <label class="check"><input type="checkbox" id="preEnabled"> OCR 전에 전처리 적용</label>
         <p class="muted small">모든 OCR 엔진에 적용됩니다. 켜면 위 캡처 영역에 OCR에 들어간 이미지가 보이고, 끄면 캡처한 이미지를 그대로 읽습니다.</p>
         <div class="pre-options">
-          <label class="row"><span>확대 배율 <output data-for="scale"></output></span><input type="range" id="scale" min="1" max="4" step="1"></label>
-          <label class="check"><input type="checkbox" id="binarize"> 흑백 이진화한 이미지로 읽기</label>
-          <label class="check"><input type="checkbox" id="crop"> 글자 영역만 잘라내기</label>
-          <details class="pre-detail">
-            <summary>이진화 세부 값</summary>
-            <label class="row"><span>Blur <output data-for="blur"></output></span><input type="range" id="blur" min="1" max="21" step="2"></label>
-            <label class="row"><span>Block Size <output data-for="block_size"></output></span><input type="range" id="block_size" min="3" max="101" step="2"></label>
-            <label class="row"><span>C <output data-for="c"></output></span><input type="range" id="c" min="1" max="30" step="1"></label>
-          </details>
+          <p class="muted small pre-order">위에서 아래 순서대로, 켠 단계만 적용됩니다.</p>
+          <label class="row step"><span>1. 확대 배율 <output data-for="scale"></output></span><input type="range" id="scale" min="1" max="4" step="1"></label>
+          <label class="check step"><input type="checkbox" id="grayscale"> 2. 흑백(회색조) 변환</label>
+          <label class="check step"><input type="checkbox" id="invert"> <span>3. 색 반전 <span class="muted">(어두운 배경의 밝은 글자일 때)</span></span></label>
+          <div class="step">
+            <label class="check"><input type="checkbox" id="denoise"> 4. 노이즈 제거 (블러)</label>
+            <label class="row sub" data-needs="denoise"><span>블러 크기 <output data-for="blur"></output></span><input type="range" id="blur" min="3" max="21" step="2"></label>
+          </div>
+          <div class="step">
+            <label class="row"><span>5. 이진화</span>
+              <select id="binarize">
+                <option value="none">사용 안 함</option>
+                <option value="fixed">고정 임계값</option>
+                <option value="otsu">자동 임계값 (Otsu)</option>
+                <option value="adaptive">적응형 (배경 밝기가 고르지 않을 때)</option>
+              </select>
+            </label>
+            <label class="row sub" data-needs="binarize:fixed"><span>임계값 <output data-for="threshold"></output></span><input type="range" id="threshold" min="0" max="255" step="1"></label>
+            <label class="row sub" data-needs="binarize:adaptive"><span>Block Size <output data-for="block_size"></output></span><input type="range" id="block_size" min="3" max="101" step="2"></label>
+            <label class="row sub" data-needs="binarize:adaptive"><span>C <output data-for="c"></output></span><input type="range" id="c" min="0" max="30" step="1"></label>
+          </div>
+          <label class="check step"><input type="checkbox" id="crop"> 6. 글자 영역만 잘라내기</label>
         </div>
       </section>
 

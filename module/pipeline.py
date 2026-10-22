@@ -3,34 +3,48 @@ import base64
 import io
 from dataclasses import asdict
 
-import cv2
-import numpy as np
 from PIL import Image
 
 from module import image_preprocesser, ocr_module, yomikata_module, dictionary_links
 
-# 전처리 기본값 (UI 초기값과 동일). 전처리는 OCR 엔진과 상관없이 켜고 끌 수 있음
+# 전처리 기본값 (UI 초기값과 동일). 전처리는 OCR 엔진과 상관없이 켜고 끌 수 있고,
+# 단계마다 따로 켜고 끔. 실행 순서: 확대 → 흑백 → 색 반전 → 노이즈 제거 → 이진화 → 글자 영역 자르기
 DEFAULT_PREPROCESS = {
-    "scale": 2,          # 확대 배율 (작은 글씨일수록 효과가 큼)
-    "binarize": False,   # 적응형 이진화 결과(흑백)를 OCR에 넘길지 여부
-    "crop": True,        # 이진화로 찾은 글자 영역만 잘라낼지 여부
-    "blur": 9, "block_size": 7, "c": 4,  # 이진화 세부 값 (crop/binarize 중 하나라도 켜져 있을 때 사용)
+    "scale": 2,                 # 확대 배율 (1이면 확대 안 함)
+    "grayscale": False,         # 흑백(회색조) 변환
+    "invert": False,            # 색 반전
+    "denoise": False,           # 노이즈 제거(가우시안 블러)
+    "blur": 3,                  #   └ 블러 크기 (홀수)
+    "binarize": image_preprocesser.BINARIZE_NONE,  # 이진화 방식: none / fixed / otsu / adaptive
+    "threshold": 150,           #   └ fixed: 임계값 (0~255)
+    "block_size": 11, "c": 3,   #   └ adaptive: 주변 영역 크기(홀수), 임계값에서 뺄 값
+    "crop": False,              # 글자 영역만 잘라내기
 }
 
 
-def preprocess(pil_img: Image.Image, scale: int = 2, binarize: bool = False, crop: bool = True,
-               blur: int = 9, block_size: int = 7, c: float = 4) -> Image.Image:
-    """캡처 이미지 → OCR에 넘길 이미지. 확대 → (이진화) → (글자 영역 자르기) 순서"""
-    upscaled = image_preprocesser.upscale(pil_img, scale) if scale != 1 else np.array(pil_img)
-    if not (binarize or crop):
-        return Image.fromarray(upscaled)
-    binary = image_preprocesser.preprocess_adaptive(upscaled, 1, int(blur), int(block_size), float(c))
-    # 이진화를 끄면 원본 색 이미지를 넘김 (RapidOCR/manga-ocr은 흑백보다 원본에서 더 잘 읽는 경우가 많음)
-    target = cv2.cvtColor(binary, cv2.COLOR_GRAY2RGB) if binarize else upscaled
+def preprocess(pil_img: Image.Image, scale: int = 2, grayscale: bool = False, invert: bool = False,
+               denoise: bool = False, blur: int = 3, binarize: str = image_preprocesser.BINARIZE_NONE,
+               threshold: int = 150, block_size: int = 11, c: float = 3, crop: bool = False) -> Image.Image:
+    """캡처 이미지 → OCR에 넘길 이미지. 켜진 단계만 위 순서대로 실행"""
+    if binarize not in image_preprocesser.BINARIZE_METHODS:
+        raise ValueError(f"알 수 없는 이진화 방식: {binarize}")
+    arr = image_preprocesser.upscale(pil_img, scale)
+    if grayscale:
+        arr = image_preprocesser.to_grayscale(arr)
+    if invert:
+        arr = image_preprocesser.invert(arr)
+    if denoise:
+        arr = image_preprocesser.denoise(arr, blur)
+    if binarize == image_preprocesser.BINARIZE_FIXED:
+        arr = image_preprocesser.binarize_fixed(arr, threshold)
+    elif binarize == image_preprocesser.BINARIZE_OTSU:
+        arr = image_preprocesser.binarize_otsu(arr)
+    elif binarize == image_preprocesser.BINARIZE_ADAPTIVE:
+        arr = image_preprocesser.binarize_adaptive(arr, block_size, c)
     if crop:
-        min_x, min_y, max_x, max_y = image_preprocesser.get_crop_coords(binary)
-        return image_preprocesser.get_cropped_image(target, min_x, min_y, max_x, max_y)
-    return Image.fromarray(target)
+        arr = image_preprocesser.crop_to_text(arr)
+    # OCR 엔진들은 RGB 이미지를 기대하므로 흑백이면 3채널로 되돌림
+    return Image.fromarray(arr).convert("RGB")
 
 
 def word_to_dict(w: yomikata_module.Word) -> dict:

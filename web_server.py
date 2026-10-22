@@ -27,13 +27,19 @@ _last = {"key": None, "result": None}
 
 
 def parse_preprocess(query: dict) -> dict | None:
-    """?pre=1&scale=2&binarize=0&crop=1... → 전처리 옵션 dict. pre=1이 아니면 None(전처리 건너뜀)"""
+    """?pre=1&scale=2&grayscale=1&binarize=otsu... → 전처리 옵션 dict. pre=1이 아니면 None(전처리 건너뜀)"""
     if query.get("pre") != "1":
         return None
     options = {}
     for k, default in pipeline.DEFAULT_PREPROCESS.items():
-        if k in query:
-            options[k] = query[k] == "1" if isinstance(default, bool) else int(query[k])
+        if k not in query:
+            continue
+        if isinstance(default, bool):
+            options[k] = query[k] == "1"
+        elif isinstance(default, str):
+            options[k] = query[k]  # 잘못된 값은 pipeline.preprocess에서 오류로 알려줌
+        else:
+            options[k] = int(query[k])
     return options
 
 

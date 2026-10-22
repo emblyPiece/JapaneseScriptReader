@@ -246,8 +246,11 @@ body.no-word-list #wordListCard { display: none; }
 .check input { accent-color: var(--accent); width: 16px; height: 16px; }
 .pre-options { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--border); }
 .pre:not(.on) .pre-options { opacity: .45; }
-.pre-detail { margin: 8px 0 4px; }
-.pre-detail summary { cursor: pointer; font-size: 14px; margin-bottom: 8px; }
+.pre-order { margin: 0 0 10px; }
+.step { margin-bottom: 10px; }
+.step .row { margin-bottom: 6px; }
+.sub { padding-left: 24px; }
+.sub[hidden] { display: none; }
 
 /* ---------- 영역 선택 ---------- */
 .region-dialog {
