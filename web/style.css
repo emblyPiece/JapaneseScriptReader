@@ -265,7 +265,7 @@ body.no-word-list #wordListCard { display: none; }
 .ai:not(.on) .ai-options { opacity: .6; }
 .key-row { display: flex; gap: 6px; align-items: center; }
 .key-row .small-btn { margin-left: 0; }
-.settings input[type="password"], .settings input[list] {
+.settings input[type="password"], .settings input[list], .settings #plamoUrl {
   flex: 1; min-width: 0; padding: 6px 8px; border-radius: 8px;
   border: 1px solid var(--border); background: var(--surface-2);
 }

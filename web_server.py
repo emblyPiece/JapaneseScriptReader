@@ -140,7 +140,8 @@ class Handler(BaseHTTPRequestHandler):
                 data = self.read_json()
                 if url.path == "/api/ai":
                     return self.send_json(ai_restore.update_config(
-                        data.get("provider"), data.get("api_key"), data.get("model"), bool(data.get("clear_key"))))
+                        data.get("provider"), data.get("api_key"), data.get("model"), bool(data.get("clear_key")),
+                        data.get("translator"), data.get("plamo_url")))
                 if url.path == "/api/translate":
                     return self.send_json(run_translate(str(data.get("text", "")),
                                                         str(data.get("language") or ai_restore.DEFAULT_LANGUAGE)))

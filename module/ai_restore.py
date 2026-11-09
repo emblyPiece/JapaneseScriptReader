@@ -3,13 +3,15 @@
 - API 키는 사용자가 직접 넣고, 이 PC의 설정 파일(~/.config/script-reader/ai.json, 본인만 읽기 가능)에만 저장됨.
   저장소(프로젝트 폴더)에는 저장하지 않음.
 - AI에게는 "OCR 오류만 고치고 내용을 지어내지 말라"고 지시하고, 확신이 없으면 원문을 그대로 돌려받음.
-- 번역은 복원과 같은 서비스·키·모델을 씀.
+- 번역은 복원과 같은 서비스·키·모델을 쓰거나, 이 PC에서 돌리는 PLaMo 3 Translate 서버(llama.cpp / vLLM)를 씀.
 - 같은 문장은 다시 요청하지 않도록 최근 결과를 기억함.
 """
 import importlib.util
 import json
 import os
 import threading
+import urllib.error
+import urllib.request
 from collections import OrderedDict
 from pathlib import Path
 
@@ -54,6 +56,19 @@ LANGUAGES = {
 }
 DEFAULT_LANGUAGE = "ko"
 
+# 번역 엔진: 복원과 같은 AI 서비스, 또는 PLaMo 3 Translate (Preferred Networks의 번역 전용 공개 모델)
+TRANSLATOR_AI = "ai"
+TRANSLATOR_PLAMO = "plamo"
+TRANSLATORS = {
+    TRANSLATOR_AI: "AI 서비스 (Claude / ChatGPT)",
+    TRANSLATOR_PLAMO: "PLaMo 3 Translate (로컬)",
+}
+# llama-server --port 8000 --alias plamo-3-translate (모델 카드의 실행 예시)와 같은 값
+PLAMO_DEFAULT_URL = "http://localhost:8000/v1"
+PLAMO_MODEL = "plamo-3-translate"
+# PLaMo가 쓰는 언어 코드
+PLAMO_LANGUAGES = {"ko": "ko", "en": "en", "zh-Hans": "zh-hans", "zh-Hant": "zh-hant"}
+
 CONFIG_PATH = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "script-reader" / "ai.json"
 
 _lock = threading.Lock()
@@ -70,6 +85,8 @@ def load_config() -> dict:
     data.setdefault("provider", PROVIDER_CLAUDE)
     data.setdefault("keys", {})
     data.setdefault("models", {})
+    data.setdefault("translator", TRANSLATOR_AI)
+    data.setdefault("plamo_url", PLAMO_DEFAULT_URL)
     return data
 
 
@@ -107,12 +124,22 @@ def public_config() -> dict:
             "model": cfg["models"].get(p) or default_model,
         }
     return {"provider": cfg["provider"], "providers": providers, "claude_models": CLAUDE_MODELS,
-            "languages": LANGUAGES, "default_language": DEFAULT_LANGUAGE}
+            "languages": LANGUAGES, "default_language": DEFAULT_LANGUAGE,
+            "translator": cfg["translator"], "translators": TRANSLATORS, "plamo_url": cfg["plamo_url"]}
 
 
 def update_config(provider: str | None = None, api_key: str | None = None, model: str | None = None,
-                  clear_key: bool = False) -> dict:
+                  clear_key: bool = False, translator: str | None = None, plamo_url: str | None = None) -> dict:
     cfg = load_config()
+    if translator is not None:
+        if translator not in TRANSLATORS:
+            raise ValueError(f"알 수 없는 번역 엔진: {translator}")
+        cfg["translator"] = translator
+    if plamo_url is not None:
+        url = plamo_url.strip().rstrip("/")
+        if not url.startswith(("http://", "https://")):
+            raise ValueError("PLaMo 서버 주소는 http:// 로 시작해야 합니다.")
+        cfg["plamo_url"] = url
     if provider is not None:
         if provider not in PROVIDERS:
             raise ValueError(f"알 수 없는 AI 서비스: {provider}")
@@ -211,10 +238,60 @@ def restore(text: str) -> str:
     return _ask("restore", SYSTEM_PROMPT, text) or text
 
 
+# ---------------------------------------------------------------- PLaMo 3 Translate (로컬 서버)
+def plamo_prompt(text: str, language: str) -> str:
+    """모델 카드의 PFML3 형식. 줄바꿈 없이 이어 붙이고 output의 <|plamo:msg|>로 끝냄 (BOS는 서버가 붙임)"""
+    return ("<|plamo:tag|>dataset<|plamo:msg|>translation"
+            f"<|plamo:tag|>input<|plamo:key|>lang<|plamo:val|>ja<|plamo:msg|>{text}"
+            f"<|plamo:tag|>output<|plamo:key|>lang<|plamo:val|>{PLAMO_LANGUAGES[language]}<|plamo:msg|>")
+
+
+def _translate_plamo(text: str, language: str, base_url: str) -> str:
+    """llama-server / vLLM의 OpenAI 호환 Completions API에 PFML3 프롬프트를 그대로 보냄"""
+    body = json.dumps({
+        "model": PLAMO_MODEL,
+        "prompt": plamo_prompt(text, language),
+        "temperature": 0,
+        "max_tokens": 1024,
+        "stop": ["<|plamo:tag|>", "<|plamo:bos|>"],
+    }).encode("utf-8")
+    request = urllib.request.Request(f"{base_url}/completions", data=body,
+                                     headers={"Content-Type": "application/json"})
+    # 이 PC의 서버로 보내는 요청이므로 시스템 프록시 설정은 거치지 않음
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    try:
+        with opener.open(request, timeout=120) as response:
+            data = json.loads(response.read().decode("utf-8"))
+    except urllib.error.HTTPError as e:
+        detail = e.read().decode("utf-8", "replace")[:300]
+        raise ValueError(f"PLaMo 서버 오류 ({e.code}): {detail}") from e
+    except (urllib.error.URLError, TimeoutError, ConnectionError) as e:
+        raise ValueError(f"PLaMo 서버({base_url})에 연결할 수 없습니다. llama-server가 실행 중인지 확인해 주세요.") from e
+    answer = data["choices"][0]["text"]
+    for stop in ("<|plamo:tag|>", "<|plamo:bos|>"):
+        answer = answer.split(stop)[0]  # 서버가 멈춤 문자열까지 돌려주는 경우 대비
+    return answer.strip()
+
+
 def translate(text: str, language: str = DEFAULT_LANGUAGE) -> str:
     """일본어 문장 → language로 번역한 문장. 거절당하거나 빈 응답이면 ValueError"""
     if language not in LANGUAGES:
         raise ValueError(f"알 수 없는 번역 언어: {language}")
+    cfg = load_config()
+    if cfg["translator"] == TRANSLATOR_PLAMO:
+        cache_key = ("plamo", cfg["plamo_url"], language, text)
+        with _lock:
+            if cache_key in _cache:
+                _cache.move_to_end(cache_key)
+                return _cache[cache_key]
+        answer = _translate_plamo(text, language, cfg["plamo_url"])
+        if not answer:
+            raise ValueError("PLaMo가 빈 번역을 돌려줬습니다.")
+        with _lock:
+            _cache[cache_key] = answer
+            while len(_cache) > CACHE_MAX:
+                _cache.popitem(last=False)
+        return answer
     answer = _ask(f"translate:{language}", TRANSLATE_PROMPT.format(language=LANGUAGES[language]), text)
     if not answer:
         raise ValueError("AI가 이 문장을 번역하지 않았습니다.")

@@ -201,7 +201,7 @@ async function translateWithAi(result) {
     result.translation = { language, text: data.text };
     if (seq !== state.translateSeq || state.current !== result) return;  // 그 사이 다음 문장이 나옴
     renderTranslation($("translation"), result);
-    setTrStatus(`AI 번역 · ${aiLabel()}`);
+    setTrStatus(`AI 번역 · ${trLabel()}`);
   } catch (e) {
     if (seq === state.translateSeq) setTrStatus(`AI 번역 오류: ${e.message}`, true);
   }
@@ -214,6 +214,10 @@ async function postJson(url, body) {
   return data;
 }
 
+function trLabel() {
+  return state.ai?.translator === "plamo" ? "PLaMo 3 Translate" : aiLabel();
+}
+
 function aiLabel() {
   const p = state.ai?.providers[state.ai.provider];
   return p ? `${p.label.split(" ")[0]} ${p.model}` : "";
@@ -224,6 +228,10 @@ function renderAi() {
   const p = ai.providers[ai.provider];
   $("aiBox").classList.toggle("on", state.settings.aiEnabled || state.settings.translateEnabled);
   $("translateLanguage").disabled = !state.settings.translateEnabled;
+  $("translator").disabled = !state.settings.translateEnabled;
+  $("translator").value = ai.translator || "ai";
+  $("plamoRow").hidden = ai.translator !== "plamo";
+  if (document.activeElement !== $("plamoUrl")) $("plamoUrl").value = ai.plamo_url || "";
   $("aiProvider").value = ai.provider;
   $("aiKeyHint").textContent = p.has_key ? `(${p.key_hint})` : "(없음)";
   $("aiKeyClear").disabled = !p.has_key || p.key_hint === "환경 변수";
@@ -292,6 +300,7 @@ async function bindAi() {
   if (!(state.settings.translateLanguage in languages)) state.settings.translateLanguage = state.ai.default_language || "ko";
   $("translateLanguage").value = state.settings.translateLanguage;
   $("translateEnabled").checked = state.settings.translateEnabled;
+  $("translator").replaceChildren(...Object.entries(state.ai.translators || { ai: "AI 서비스" }).map(([k, name]) => new Option(name, k)));
   renderAi();
 
   const retranslate = () => {
@@ -314,6 +323,14 @@ async function bindAi() {
     saveSettings();
     retranslate();
   });
+  // 번역 엔진이나 서버를 바꾸면 지금 문장의 번역은 버리고 새 엔진으로 다시 번역
+  const changeTranslator = async (change) => {
+    if (!(await saveAi(change))) return;
+    if (state.current) state.current.translation = null;
+    retranslate();
+  };
+  $("translator").addEventListener("change", (e) => changeTranslator({ translator: e.target.value }));
+  $("plamoUrl").addEventListener("change", (e) => changeTranslator({ plamo_url: e.target.value }));
   $("aiProvider").addEventListener("change", (e) => saveAi({ provider: e.target.value }));
   $("aiKeySave").addEventListener("click", async () => {
     const key = $("aiKey").value.trim();
