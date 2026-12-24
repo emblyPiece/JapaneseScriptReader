@@ -16,7 +16,7 @@ from urllib.parse import urlparse, parse_qs
 
 from PIL import Image
 
-from module import ocr_module, dictionary_links, pipeline, ai_restore
+from module import ocr_module, dictionary_links, pipeline, ai_restore, overlay
 
 WEB_DIR = Path(__file__).resolve().parent / "web"
 MAX_UPLOAD = 30 * 1024 * 1024
@@ -117,6 +117,8 @@ class Handler(BaseHTTPRequestHandler):
                 "dictionaries": list(dictionary_links.DICTIONARIES),
                 "preprocess_defaults": pipeline.DEFAULT_PREPROCESS,
             })
+        if path == "/api/overlay":
+            return self.send_json(overlay.status())
         if path == "/api/ai":
             return self.send_json(ai_restore.public_config())
         if path == "/api/ai/models":
@@ -146,13 +148,15 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         url = urlparse(self.path)
-        if url.path in ("/api/ai", "/api/restore", "/api/translate"):
+        if url.path in ("/api/ai", "/api/restore", "/api/translate", "/api/overlay"):
             try:
                 data = self.read_json()
                 if url.path == "/api/ai":
                     return self.send_json(ai_restore.update_config(
                         data.get("provider"), data.get("api_key"), data.get("model"), bool(data.get("clear_key")),
                         data.get("translator"), data.get("plamo_url")))
+                if url.path == "/api/overlay":
+                    return self.send_json(overlay.update(data))
                 if url.path == "/api/translate":
                     return self.send_json(run_translate(str(data.get("text", "")),
                                                         str(data.get("language") or ai_restore.DEFAULT_LANGUAGE)))

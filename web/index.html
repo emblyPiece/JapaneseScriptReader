@@ -17,6 +17,7 @@
       <button class="btn primary" id="shareBtn" type="button">화면 공유 시작</button>
       <button class="btn" id="regionBtn" type="button" disabled>영역 선택</button>
       <button class="btn" id="pauseBtn" type="button" disabled>일시정지</button>
+      <button class="btn" id="overlayBtn" type="button" title="번역문을 게임 화면 위에 띄웁니다">번역 오버레이</button>
       <button class="btn" id="openBtn" type="button" title="이미지 파일 열기 (Ctrl+V로 붙여넣기, 끌어다 놓기도 가능)">이미지 열기</button>
       <input type="file" id="fileInput" accept="image/*" hidden>
     </div>
@@ -171,6 +172,19 @@
           </label>
           <p class="muted small" id="aiNote"></p>
         </div>
+      </section>
+
+      <section class="card settings" id="overlayBox">
+        <h2 class="card-title">번역 오버레이</h2>
+        <p class="muted small">위의 <b>번역 오버레이</b> 버튼을 누르면 번역문이 게임 위에 뜹니다. 클릭은 게임으로 그대로 전달됩니다.</p>
+        <label class="row"><span>배경 불투명도 <output data-for="ovOpacity"></output></span><input type="range" id="ovOpacity" min="0" max="100" step="5"></label>
+        <label class="row"><span>글자 크기 <output data-for="ovFontSize"></output></span><input type="range" id="ovFontSize" min="12" max="96" step="2"></label>
+        <label class="row"><span>최대 너비 <output data-for="ovWidth"></output></span><input type="range" id="ovWidth" min="20" max="100" step="5"></label>
+        <label class="row"><span>글자 색</span><input type="color" id="ovColor"></label>
+        <label class="row" id="ovScreenRow" hidden><span>모니터</span><select id="ovScreen"></select></label>
+        <label class="check"><input type="checkbox" id="ovShowOriginal"> 원문도 함께 표시</label>
+        <button class="btn small-btn" id="ovMove" type="button" disabled>위치 옮기기</button>
+        <p class="muted small" id="overlayNote"></p>
       </section>
 
       <section class="card settings">
