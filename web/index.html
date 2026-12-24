@@ -144,6 +144,13 @@
         <label class="row sub"><span>번역할 언어</span>
           <select id="translateLanguage"></select>
         </label>
+        <label class="row sub"><span>번역 엔진</span>
+          <select id="translator"></select>
+        </label>
+        <label class="row sub" id="plamoRow" hidden><span>PLaMo 서버 주소</span>
+          <input id="plamoUrl" spellcheck="false" autocomplete="off" placeholder="http://localhost:8000/v1">
+          <span class="muted small">llama-server로 PLaMo 3 Translate를 실행해 두어야 합니다. 방법은 README를 참고하세요.</span>
+        </label>
         <p class="muted small" id="aiCostHelp">교정과 번역은 각각 켜고 끌 수 있고, 둘 다 켜면 교정한 문장을 번역합니다. 켠 기능마다 새 문장당 API 요청을 한 번 보내므로 쓴 만큼 요금이 나갑니다.</p>
         <div class="ai-options">
           <label class="row"><span>AI 서비스</span>

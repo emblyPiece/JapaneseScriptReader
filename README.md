@@ -70,7 +70,7 @@ OCR 글자를 고치는 대신, 이 PC에 설치된 Claude Code가 캡처 이미
 
    | 추출 | 번역 | 동작 |
    |---|---|---|
-   | 켬 | 켬 | 요청 한 번으로 추출과 번역을 함께 처리 |
+   | 켬 | 켬 | 요청 한 번으로 추출과 번역을 함께 처리 (번역 엔진이 PLaMo면 추출만 요청하고, 그 문장을 PLaMo가 번역) |
    | 켬 | 끔 | 추출만 요청 |
    | 끔 | 켬 | OCR이 읽은 문장을 글자로 보내 번역만 요청 |
 - 번역을 꺼 두었을 때는 **이 문장 번역** 버튼으로 지금 보이는 문장만 번역할 수 있습니다.
@@ -91,8 +91,21 @@ OCR이 잘못 읽거나 빠뜨린 글자를 AI로 바로잡고, 문장을 번역
 - AI에게는 비슷하게 생긴 글자 오인식(ソ/ン, 一/ー 등), 빠지거나 중복된 글자만 고치고 내용을 지어내거나 의역하지 말라고 지시합니다. 확신이 없으면 원문을 그대로 돌려받습니다.
 4. **문장을 AI로 번역**을 켜고 **번역할 언어**(한국어 기본, English, 简体中文, 繁體中文)를 고릅니다. 번역은 문장 바로 아래에 보이고, **이전 문장**에도 함께 남습니다.
    - 교정도 켜져 있으면 교정이 끝난 뒤 교정한 문장을 번역합니다. 교정이 실패하면 OCR 문장을 번역합니다.
-   - 번역은 교정과 같은 서비스·키·모델을 씁니다.
-- 켠 기능마다 새 문장당 API 요청을 한 번 보내므로 쓴 만큼 요금이 나갑니다. 같은 문장은 다시 요청하지 않습니다.
+   - **번역 엔진**은 교정과 같은 AI 서비스(Claude / ChatGPT) 또는 **PLaMo 3 Translate**(아래) 중에서 고릅니다.
+- 켠 기능마다 새 문장당 API 요청을 한 번 보내므로 쓴 만큼 요금이 나갑니다(PLaMo는 무료). 같은 문장은 다시 요청하지 않습니다.
+
+### PLaMo 3 Translate로 번역 (선택, 무료·로컬)
+[PLaMo 3 Translate](https://huggingface.co/pfnet/plamo-3-translate-2b-GGUF)는 Preferred Networks가 공개한 번역 전용 모델입니다(한국어 포함 53개 언어). PLaMo翻訳 웹 서비스는 API가 없으므로, 공개된 모델을 이 PC에서 [llama.cpp](https://github.com/ggml-org/llama.cpp) 서버로 실행해서 씁니다. API 키와 요금이 없고 문장이 PC 밖으로 나가지 않습니다.
+1. llama.cpp를 설치합니다(`llama-server` 명령이 있어야 함). 최신 버전을 쓰세요.
+2. 모델을 받고 서버를 켭니다. 2B(약 1.8GB)는 CPU에서도 돌아가고, GPU가 있으면 8B(약 5.3GB)가 더 정확합니다.
+   ```bash
+   pip install -U huggingface_hub
+   hf download pfnet/plamo-3-translate-2b-GGUF plamo-3-translate-2b-Q4_K_M.gguf --local-dir ~/models
+   llama-server -m ~/models/plamo-3-translate-2b-Q4_K_M.gguf -c 16384 --port 8000 --alias plamo-3-translate
+   ```
+3. Script Reader의 **번역 엔진**에서 **PLaMo 3 Translate**를 고릅니다. 서버 주소 기본값은 `http://localhost:8000/v1`입니다. vLLM(`vllm serve … --served-model-name plamo-3-translate`)도 같은 주소 형식으로 쓸 수 있습니다.
+- Ollama는 `/v1/completions`에도 채팅 형식을 덧씌워서 지원하지 않습니다. llama-server나 vLLM을 쓰세요.
+- 라이선스: PLaMo Community License. 개인·비상업 용도는 신청 없이 무료입니다.
 
 ## 구성
 | 역할 | 사용 기술 | 이유 |

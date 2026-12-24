@@ -203,8 +203,10 @@ async function restoreWithAi(result) {
 // 번역만 켜면 화면에 보이는 문장(OCR 결과)을 글자로 번역함
 const readsImage = () => !!state.ai?.providers[state.ai.provider]?.reads_image;
 const autoReadsImage = () => readsImage() && (state.settings.aiEnabled || state.settings.translateEnabled);
-const imageReadKey = (ocrText) =>
-  JSON.stringify([ocrText, aiLabel(), state.settings.translateEnabled && state.settings.translateLanguage]);
+// 이미지 읽기 요청에 함께 넣을 번역 언어. 번역을 껐거나 PLaMo로 번역하면 null (추출만 요청)
+const imageTranslateLanguage = () =>
+  state.settings.translateEnabled && state.ai?.translator !== "plamo" ? state.settings.translateLanguage : null;
+const imageReadKey = (ocrText) => JSON.stringify([ocrText, aiLabel(), imageTranslateLanguage()]);
 // "AI로 다시 읽기"와 "이 문장 번역"은 문장마다 한 번만 쓸 수 있음 (요청이 실패했으면 다시 누를 수 있음)
 function updateActionButtons() {
   const c = state.current;
@@ -246,7 +248,7 @@ async function runImageRead() {
   }
   if (state.imageReading) return;
   const { result, blob, force, screenSeq } = state.imageRead;
-  const language = state.settings.translateEnabled ? state.settings.translateLanguage : null;
+  const language = imageTranslateLanguage();
   state.imageRead = null;
   state.imageReading = true;
   updateActionButtons();
@@ -291,7 +293,8 @@ function applyImageRead(result, data) {
   }
   const read = {
     text: data.text, lines: data.lines, original: ocrText && data.text !== ocrText ? ocrText : undefined,
-    translation: data.translation ? { language: data.language, text: data.translation } : null,
+    // 읽는 동안 언어나 번역 엔진을 바꿨으면 이 번역은 버리고 아래에서 다시 번역
+    translation: data.translation && data.language === imageTranslateLanguage() ? { language: data.language, text: data.translation } : null,
   };
   if (!isCurrent && ocrText) {
     // 읽는 동안 다음 문장으로 넘어갔으면 기록만 고침
@@ -315,7 +318,7 @@ function applyImageRead(result, data) {
   }
   showCurrent(target);
   setAiStatus(read.original || !ocrText ? `AI가 이미지에서 읽음 · ${aiLabel()}` : `AI: OCR 결과와 같음 · ${aiLabel()}`);
-  setTrStatus(data.translation ? `AI 번역 · ${aiLabel()}` : "");
+  setTrStatus(read.translation ? `AI 번역 · ${aiLabel()}` : "");
   // 읽는 동안 번역을 켰거나 언어를 바꿨으면 따로 번역
   if (wantsTranslation(target) && target.translation?.language !== state.settings.translateLanguage) translateWithAi(target);
 }
@@ -365,11 +368,12 @@ async function translateWithAi(result) {
   try {
     const data = await postJson("/api/translate", { text, language });
     if (result.text !== text) return;  // 그 사이 AI가 이미지를 읽어 문장이 바뀜
+    if (seq !== state.translateSeq && state.current === result) return;  // 그 사이 언어나 번역 엔진을 바꿈
     // 결과에 붙여 두면 기록으로 넘어가도 번역이 함께 남음
     result.translation = { language, text: data.text };
     if (seq !== state.translateSeq || state.current !== result) return;  // 그 사이 다음 문장이 나옴
     renderTranslation($("translation"), result);
-    setTrStatus(`AI 번역 · ${aiLabel()}`);
+    setTrStatus(`AI 번역 · ${trLabel()}`);
   } catch (e) {
     if (result.text === text) result.translateFailed = true;
     updateActionButtons();
@@ -384,6 +388,10 @@ async function postJson(url, body) {
   return data;
 }
 
+function trLabel() {
+  return state.ai?.translator === "plamo" ? "PLaMo 3 Translate" : aiLabel();
+}
+
 function aiLabel() {
   const p = state.ai?.providers[state.ai.provider];
   return p ? `${p.label.split(" ")[0]} ${p.model}` : "";
@@ -393,7 +401,9 @@ function renderAi() {
   const ai = state.ai;
   const p = ai.providers[ai.provider];
   $("aiBox").classList.toggle("on", state.settings.aiEnabled || state.settings.translateEnabled);
-  $("translateLanguage").disabled = !state.settings.translateEnabled;
+  $("translator").value = ai.translator || "ai";
+  $("plamoRow").hidden = ai.translator !== "plamo";
+  if (document.activeElement !== $("plamoUrl")) $("plamoUrl").value = ai.plamo_url || "";
   $("aiProvider").value = ai.provider;
   $("aiKeyRow").hidden = !p.needs_key;
   $("aiModelsLoad").hidden = !p.needs_key;
@@ -404,7 +414,9 @@ function renderAi() {
   $("aiEnabledHelp").textContent = p.reads_image
     ? "OCR 결과를 먼저 보여주고, 대사가 다 나오면 Claude Code가 캡처 이미지를 읽어 바꿉니다. 꺼 두고 'AI로 다시 읽기'만 써도 됩니다."
     : "OCR이 잘못 읽거나 빠뜨린 글자만 고치고, 없던 내용은 지어내지 않도록 지시합니다.";
-  $("aiCostHelp").textContent = p.reads_image
+  $("aiCostHelp").textContent = ai.translator === "plamo"
+    ? "번역은 이 PC의 PLaMo가 무료로 처리하고, 교정이나 추출에만 AI 서비스를 씁니다. 둘 다 켜면 교정·추출한 문장을 번역합니다."
+    : p.reads_image
     ? "번역은 OCR이 읽은 문장에도 쓸 수 있습니다. 둘 다 켜면 추출과 번역을 한 번에 요청합니다. API 키 대신 Claude Code에 로그인된 계정의 사용 한도를 씁니다."
     : "교정과 번역은 각각 켜고 끌 수 있고, 둘 다 켜면 교정한 문장을 번역합니다. 켠 기능마다 새 문장당 API 요청을 한 번 보내므로 쓴 만큼 요금이 나갑니다.";
   $("aiKeyHint").textContent = p.has_key ? `(${p.key_hint})` : "(없음)";
@@ -479,6 +491,7 @@ async function bindAi() {
   if (!(state.settings.translateLanguage in languages)) state.settings.translateLanguage = state.ai.default_language || "ko";
   $("translateLanguage").value = state.settings.translateLanguage;
   $("translateEnabled").checked = state.settings.translateEnabled;
+  $("translator").replaceChildren(...Object.entries(state.ai.translators || { ai: "AI 서비스" }).map(([k, name]) => new Option(name, k)));
   renderAi();
 
   const retranslate = () => {
@@ -501,6 +514,14 @@ async function bindAi() {
     saveSettings();
     retranslate();
   });
+  // 번역 엔진이나 서버를 바꾸면 지금 문장의 번역은 버리고 새 엔진으로 다시 번역
+  const changeTranslator = async (change) => {
+    if (!(await saveAi(change))) return;
+    if (state.current) state.current.translation = null;
+    retranslate();
+  };
+  $("translator").addEventListener("change", (e) => changeTranslator({ translator: e.target.value }));
+  $("plamoUrl").addEventListener("change", (e) => changeTranslator({ plamo_url: e.target.value }));
   $("aiProvider").addEventListener("change", (e) => {
     state.imageRead = null;
     saveAi({ provider: e.target.value });
