@@ -26,6 +26,11 @@ const state = {
   current: null,         // 현재 표시 중인 결과 {text, lines}
   history: [],
   activeWordEl: null,
+  overlay: null,         // 번역 오버레이 창 상태 (/api/overlay) {open, moving, options, screens}
+  overlayQueue: Promise.resolve(),
+  overlayPending: false,
+  overlaySent: "",       // 마지막으로 보낸 내용 (같으면 다시 보내지 않음)
+  overlayText: "",       // 오버레이에 마지막으로 보여준 번역
   ticker: null,
   lastImage: null,       // 마지막으로 서버에 보낸 이미지 (설정을 바꾸면 이걸로 다시 인식)
   rerunPending: false,
@@ -173,12 +178,117 @@ function renderTranslation(el, result, { anyLanguage = false } = {}) {
   const show = wantsTranslation(result) && !!tr && (anyLanguage || tr.language === state.settings.translateLanguage);
   el.hidden = !show;
   el.textContent = show ? tr.text : "";
+  if (el.id === "translation") updateOverlay();
+}
+
+// ---------------------------------------------------------------- 번역 오버레이 (게임 위에 뜨는 창은 파이썬이 띄움)
+const OVERLAY_NUMBERS = { ovOpacity: "opacity", ovFontSize: "fontSize", ovWidth: "width" };
+
+// 요청을 하나씩 순서대로 보냄: 늦게 도착한 이전 문장이 새 문장을 덮지 않도록
+function postOverlay(change) {
+  state.overlayQueue = state.overlayQueue.then(async () => {
+    try {
+      state.overlay = await postJson("/api/overlay", change);
+      $("overlayNote").textContent = "";
+    } catch (e) {
+      $("overlayNote").textContent = `오버레이 오류: ${e.message}`;
+      try { state.overlay = await (await fetch("/api/overlay")).json(); } catch { /* 서버 연결 끊김 */ }
+    }
+    // 옵션 값은 칸을 조작하는 중에 되돌아가지 않도록 처음 열 때만 채움 (bindOverlay)
+    renderOverlay();
+  });
+  return state.overlayQueue;
+}
+
+function renderOverlay() {
+  const o = state.overlay;
+  $("overlayBtn").textContent = o.open ? "오버레이 닫기" : "번역 오버레이";
+  $("ovMove").disabled = !o.open;
+  $("ovScreenRow").hidden = o.screens.length < 2;
+  if ($("ovScreen").options.length !== o.screens.length + 1) {
+    $("ovScreen").replaceChildren(new Option("주 모니터", ""), ...o.screens.map((s) => new Option(s.label, s.name)));
+    $("ovScreen").value = o.options.screen;
+  }
+}
+
+// 새 번역이 올 때까지 이전 번역을 흐리게 남겨 두어 글자가 깜빡이지 않게 함
+function overlayContent() {
+  const text = $("translation").textContent;
+  const waiting = state.current ? wantsTranslation(state.current) : state.settings.translateEnabled;
+  if (text || !waiting) state.overlayText = text;
+  const source = $("trStatus").textContent ? $("trStatus") : $("aiStatus");
+  return {
+    text: state.overlayText,
+    stale: !text,
+    status: text ? "" : waiting
+      ? source.textContent || "번역할 문장을 기다리는 중…"
+      : "자동 번역이 꺼져 있습니다. '문장을 AI로 번역'을 켜 주세요.",
+    error: !text && waiting && source.classList.contains("error"),
+    original: $("ovShowOriginal").checked ? state.current?.text || "" : "",
+  };
+}
+
+function updateOverlay() {
+  if (!state.overlay?.open || state.overlayPending) return;
+  // 한 번에 여러 곳이 바뀌므로 모아서 마지막 상태만 보냄
+  state.overlayPending = true;
+  setTimeout(() => {
+    state.overlayPending = false;
+    const content = overlayContent();
+    const key = JSON.stringify(content);
+    if (key === state.overlaySent) return;
+    state.overlaySent = key;
+    postOverlay({ content });
+  }, 30);
+}
+
+async function bindOverlay() {
+  try {
+    state.overlay = await (await fetch("/api/overlay")).json();
+  } catch {
+    return;
+  }
+  const o = state.overlay.options;
+  const showNumbers = () => {
+    for (const id of Object.keys(OVERLAY_NUMBERS)) {
+      document.querySelector(`output[data-for="${id}"]`).textContent = $(id).value + (id === "ovFontSize" ? "px" : "%");
+    }
+  };
+  for (const [id, key] of Object.entries(OVERLAY_NUMBERS)) {
+    $(id).value = o[key];
+    let timer;
+    $(id).addEventListener("input", () => {
+      showNumbers();
+      clearTimeout(timer);
+      timer = setTimeout(() => postOverlay({ options: { [key]: Number($(id).value) } }), 60);
+    });
+  }
+  showNumbers();
+  $("ovColor").value = o.color;
+  $("ovColor").addEventListener("change", (e) => postOverlay({ options: { color: e.target.value } }));
+  $("ovShowOriginal").checked = o.showOriginal;
+  $("ovShowOriginal").addEventListener("change", (e) => {
+    postOverlay({ options: { showOriginal: e.target.checked } });
+    updateOverlay();
+  });
+  $("ovScreen").addEventListener("change", (e) => postOverlay({ options: { screen: e.target.value } }));
+  $("ovMove").addEventListener("click", () => postOverlay({ move: true }));
+  $("overlayBtn").addEventListener("click", async () => {
+    $("overlayBtn").disabled = true;  // 창이 뜨는 데 잠깐 걸림
+    const content = overlayContent();
+    state.overlaySent = JSON.stringify(content);
+    await postOverlay(state.overlay.open ? { open: false } : { open: true, content });
+    $("overlayBtn").disabled = false;
+    updateOverlay();  // 창이 뜨는 동안 바뀐 내용
+  });
+  renderOverlay();
 }
 
 // ---------------------------------------------------------------- AI 문장 복원
 function setAiStatus(text, isError = false) {
   $("aiStatus").textContent = text;
   $("aiStatus").classList.toggle("error", isError);
+  updateOverlay();
 }
 
 // 화면에는 OCR 결과를 먼저 보여주고, AI 교정 결과가 오면 그 문장(읽기·사전 링크 포함)으로 바꿈
@@ -357,6 +467,7 @@ function rereadImage({ force = false } = {}) {
 function setTrStatus(text, isError = false) {
   $("trStatus").textContent = text;
   $("trStatus").classList.toggle("error", isError);
+  updateOverlay();
 }
 
 async function translateWithAi(result) {
@@ -1081,6 +1192,7 @@ async function init() {
   $("wcClose").addEventListener("click", hideWordCard);
   bindColorPicker();
   bindAi();
+  bindOverlay();
   $("viewSwitch").addEventListener("click", (e) => {
     const btn = e.target.closest(".seg");
     if (!btn) return;

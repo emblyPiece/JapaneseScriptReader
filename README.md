@@ -37,7 +37,17 @@ pip install manga-ocr
 3. 화면이 바뀔 때마다 자동으로 읽고, 같은 화면이면 다시 인식하지 않습니다. 이전 문장은 아래 **이전 문장**에 쌓입니다.
 4. 오른쪽 **이미지 전처리**에서 OCR 전에 이미지를 다듬을지 고릅니다 (아래 '처리 순서' 참고).
 5. 파란 한자 단어를 누르면 읽기·사전형·사전 링크 카드가 뜹니다. 오른쪽 **설정**에서 후리가나/단어 목록 표시, 글자 크기, 인식 주기, OCR 엔진을 바꿀 수 있습니다.
+6. **번역 오버레이**를 누르면 번역문이 게임 화면 위에 뜹니다 (아래 '번역 오버레이' 참고).
 - 스크린샷을 `Ctrl+V`로 붙여넣거나, 이미지 파일을 끌어다 놓거나, **이미지 열기**로도 읽을 수 있습니다.
+
+## 번역 오버레이
+번역문을 게임 위에 띄우는 반투명 창입니다. 브라우저가 아니라 파이썬이 띄웁니다. 전체 화면 게임보다 위에 표시되는 layer-shell을 쓰며, KDE Wayland 기준입니다.
+- 시스템 패키지가 필요합니다: `sudo pacman -S pyside6 layer-shell-qt`. 이 창만 `.venv`가 아닌 시스템 파이썬(`/usr/bin/python3`)으로 실행됩니다.
+- **문장을 AI로 번역**을 켜 두어야 새 문장이 자동으로 나옵니다.
+- 오른쪽 **번역 오버레이** 칸에서 배경 불투명도, 글자 크기·색, 최대 너비, 모니터, 원문 표시를 바꾸면 바로 반영됩니다. 설정은 `~/.config/script-reader/overlay.json`에 저장됩니다.
+- 평소에는 클릭이 게임으로 통과합니다. **위치 옮기기**를 누르면 드래그할 수 있고, 바깥을 클릭하거나 `Esc`를 누르면 저장됩니다 (60초가 지나도 끝남).
+- 화면 전체를 공유하면 오버레이도 함께 캡처될 수 있으니 게임 창만 공유하세요.
+- 앱(`main.py`)을 끄면 오버레이도 닫힙니다.
 
 ## 처리 순서
 ```
@@ -123,6 +133,7 @@ OCR이 잘못 읽거나 빠뜨린 글자를 AI로 바로잡고, 문장을 번역
 - `compare_ocr.py` 설치된 OCR 엔진 결과·속도 비교
 - `main.py` 실행 진입점 / `web_server.py` 로컬 서버 / `web/` 화면(index.html, style.css, app.js)
 - `module/ai_restore.py` AI 문장 복원·번역 (Claude / ChatGPT 호출, API 키 저장)
+- `module/overlay.py` 번역 오버레이 창 관리 / `overlay/` 오버레이 창 (시스템 PySide6로 실행)
 - `module/claude_code.py` 설치된 Claude Code(`claude` 명령) 호출
 - `module/pipeline.py` 이미지 → (전처리) → OCR → 읽기 분석을 한 번에 처리
 - `module/ocr_module.py`, `module/yomikata_module.py`, `module/dictionary_links.py`, `module/image_preprocesser.py` 기존 백엔드 (`image_preprocesser.py`는 전처리 단계별 함수)

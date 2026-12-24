@@ -313,3 +313,5 @@ body.no-word-list #wordListCard { display: none; }
 
 .reread { margin-top: 10px; }
 .reread[hidden], #aiKeyRow[hidden], #aiModelsLoad[hidden] { display: none; }
+#ovMove { margin: 8px 0 0; }
+#overlayNote:empty { display: none; }
