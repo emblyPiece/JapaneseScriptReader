@@ -23,7 +23,7 @@ MAX_UPLOAD = 30 * 1024 * 1024
 
 # OCR 엔진은 동시에 여러 요청을 처리하지 않도록 한 번에 하나씩만 실행
 _ocr_lock = threading.Lock()
-_last = {"key": None, "result": None}
+_last = {"key": None, "ocr_key": None}  # 마지막으로 인식한 요청(원본+설정)과 OCR에 들어간 이미지
 
 
 def parse_preprocess(query: dict) -> dict | None:
@@ -56,10 +56,15 @@ def run_ocr(image_bytes: bytes, query: dict) -> dict:
         if query.get("force") != "1" and key == _last["key"]:
             return {"unchanged": True}
         started = time.perf_counter()
-        img = Image.open(io.BytesIO(image_bytes))
-        result = pipeline.process_image(img, engine, options, with_preview)
+        img = pipeline.prepare_image(Image.open(io.BytesIO(image_bytes)), options)
+        # 원본은 달라도(배경 움직임 등) 전처리 결과가 같으면 OCR 결과도 같으므로 건너뜀
+        ocr_key = hashlib.md5(img.tobytes() + repr((img.size, engine, with_preview)).encode()).digest()
+        if query.get("force") != "1" and ocr_key == _last["ocr_key"]:
+            _last["key"] = key
+            return {"unchanged": True}
+        result = pipeline.recognize(img, engine, with_preview)
         result["elapsed_ms"] = round((time.perf_counter() - started) * 1000)
-        _last["key"] = key
+        _last.update(key=key, ocr_key=ocr_key)
         return result
 
 
@@ -82,6 +87,12 @@ def run_restore(text: str) -> dict:
 def run_translate(text: str, language: str) -> dict:
     """일본어 문장 → AI 번역"""
     return {"text": call_ai(ai_restore.translate, text, language), "language": language}
+
+
+def run_read_image(image_bytes: bytes, language: str | None) -> dict:
+    """캡처 이미지 → AI가 직접 읽은 문장과 그 읽기 분석, 번역(language가 있을 때)"""
+    result = ai_restore.read_image(Image.open(io.BytesIO(image_bytes)), language)
+    return {**result, "language": language, "lines": pipeline.analyze_lines(result["text"])}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -149,12 +160,21 @@ class Handler(BaseHTTPRequestHandler):
             except Exception as e:
                 traceback.print_exc()
                 return self.send_json({"error": f"{e}" if isinstance(e, ValueError) else f"{type(e).__name__}: {e}"}, 400)
-        if url.path != "/api/ocr":
+        if url.path not in ("/api/ocr", "/api/read-image"):
             return self.send_error(404)
         length = int(self.headers.get("Content-Length") or 0)
         if not 0 < length <= MAX_UPLOAD:
             return self.send_json({"error": "이미지가 비어 있거나 너무 큽니다."}, 400)
         query = {k: v[0] for k, v in parse_qs(url.query).items()}
+        if url.path == "/api/read-image":
+            # 이미지 형식으로만 받음: read_json과 같은 이유로, 다른 웹사이트가 몰래 요청을 보내 사용량을 쓰지 못하게 함
+            if not (self.headers.get("Content-Type") or "").startswith("image/"):
+                return self.send_json({"error": "이미지 요청만 받습니다."}, 400)
+            try:
+                return self.send_json(run_read_image(self.rfile.read(length), query.get("language")))
+            except Exception as e:
+                traceback.print_exc()
+                return self.send_json({"error": f"{e}" if isinstance(e, ValueError) else f"{type(e).__name__}: {e}"}, 400)
         try:
             self.send_json(run_ocr(self.rfile.read(length), query))
         except Exception as e:

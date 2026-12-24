@@ -34,6 +34,13 @@ const state = {
   ai: null,              // 서버의 AI 설정 (/api/ai). 키는 일부만 들어 있음
   restoreSeq: 0,         // AI 교정 요청 번호. 응답이 늦게 와서 그 사이 새 문장이 나왔으면 버림
   translateSeq: 0,       // AI 번역 요청 번호 (위와 같은 용도)
+  lastOcrText: "",       // lastImage의 OCR 결과
+  imageRead: null,       // AI가 읽기를 기다리는 문장 {result, blob, ready}. ready는 대사 출력이 끝나 화면이 멈췄다는 뜻
+  imageReading: false,   // AI가 이미지를 읽는 중 (한 번에 하나만 요청)
+  screenSeq: 0,          // 화면의 문장이 바뀔 때마다 1씩 늘어남
+  rereadSeq: -1,         // "AI로 다시 읽기"를 쓴 문장의 screenSeq. 같은 문장에는 한 번만 쓸 수 있음
+  lastImageRead: null,   // AI에 마지막으로 보낸 이미지와 그 결과 {key, data}. 같은 이미지면 다시 요청하지 않음
+  imageReadCache: new Map(), // OCR 원문 → AI가 읽은 결과. OCR 결과가 흔들려도 같은 문장을 다시 요청하지 않도록
 };
 
 // ---------------------------------------------------------------- 설정 저장
@@ -120,7 +127,10 @@ function renderLines(container, lines) {
 // ---------------------------------------------------------------- 결과 표시
 function showResult(result, source) {
   const meta = `${source} · ${result.elapsed_ms ?? 0}ms · ${state.settings.engine}`;
+  const fromScreen = source === "화면";
   if (!result.text) {
+    // 직접 넣은 이미지는 OCR이 글자를 못 찾아도 AI가 읽어 봄
+    if (!fromScreen && autoReadsImage()) queueImageRead(result, { ready: true, extract: true });
     // 글자가 없는 화면(장면 전환 등)에서는 이전 결과를 유지
     setMeta(state.current ? `${meta} · 글자 없음 (이전 문장 유지)` : `${meta} · 글자를 찾지 못했습니다`);
     return;
@@ -128,6 +138,7 @@ function showResult(result, source) {
   // AI로 교정한 문장이면 OCR 원문(original)끼리 비교
   if (state.current && (state.current.original ?? state.current.text) === result.text) {
     setMeta(meta);
+    confirmImageRead();
     return;
   }
   if (state.current) pushHistory(state.current);
@@ -136,7 +147,9 @@ function showResult(result, source) {
   $("aiStatus").textContent = "";
   setTrStatus("");
   // 교정이 켜져 있으면 교정이 끝난 뒤 그 문장을 번역 (같은 문장을 두 번 번역하지 않도록)
-  if (state.settings.aiEnabled) restoreWithAi(result);
+  state.imageRead = null;
+  if (autoReadsImage()) queueImageRead(result, { ready: !fromScreen });
+  else if (state.settings.aiEnabled) restoreWithAi(result);
   else if (state.settings.translateEnabled) translateWithAi(result);
 }
 
@@ -151,12 +164,13 @@ function showCurrent(result) {
   $("aiOriginal").hidden = !result.original;
   $("aiOriginalText").textContent = result.original || "";
   renderTranslation($("translation"), result);
+  updateActionButtons();
 }
 
 // 번역이 켜져 있고 번역문이 있을 때만 보여줌. anyLanguage가 아니면 지금 고른 언어의 번역만
 function renderTranslation(el, result, { anyLanguage = false } = {}) {
   const tr = result.translation;
-  const show = state.settings.translateEnabled && !!tr && (anyLanguage || tr.language === state.settings.translateLanguage);
+  const show = wantsTranslation(result) && !!tr && (anyLanguage || tr.language === state.settings.translateLanguage);
   el.hidden = !show;
   el.textContent = show ? tr.text : "";
 }
@@ -184,6 +198,161 @@ async function restoreWithAi(result) {
   if (state.settings.translateEnabled) translateWithAi(state.current);
 }
 
+// ---------------------------------------------------------------- AI 이미지 읽기 (Claude Code)
+// 추출을 켜면 캡처 이미지를 AI가 직접 읽고, 번역도 켜져 있으면 같은 요청에서 함께 처리함.
+// 번역만 켜면 화면에 보이는 문장(OCR 결과)을 글자로 번역함
+const readsImage = () => !!state.ai?.providers[state.ai.provider]?.reads_image;
+const autoReadsImage = () => readsImage() && (state.settings.aiEnabled || state.settings.translateEnabled);
+// 이미지 읽기 요청에 함께 넣을 번역 언어. 번역을 껐거나 PLaMo로 번역하면 null (추출만 요청)
+const imageTranslateLanguage = () =>
+  state.settings.translateEnabled && state.ai?.translator !== "plamo" ? state.settings.translateLanguage : null;
+const imageReadKey = (ocrText) => JSON.stringify([ocrText, aiLabel(), imageTranslateLanguage()]);
+// "AI로 다시 읽기"와 "이 문장 번역"은 문장마다 한 번만 쓸 수 있음 (요청이 실패했으면 다시 누를 수 있음)
+function updateActionButtons() {
+  const c = state.current;
+  $("rereadBtn").disabled = !state.lastImage || state.imageReading || state.rereadSeq === state.screenSeq;
+  $("translateOnceBtn").disabled = !c || (!!c.showTranslation && !c.translateFailed);
+}
+
+const wantsTranslation = (result) => state.settings.translateEnabled || !!result.showTranslation;
+
+// 화면 캡처는 대사가 한 글자씩 나오는 중일 수 있으므로, 다음 인식에서도 같은 문장일 때(confirmImageRead) 요청함
+function queueImageRead(result, { ready, extract = state.settings.aiEnabled }) {
+  state.imageRead = null;
+  const cached = extract && result.text && state.imageReadCache.get(imageReadKey(result.original ?? result.text));
+  if (cached) return applyImageRead(result, cached);
+  state.imageRead = { result, blob: state.lastImage, ready, extract };
+  if (extract) setAiStatus("대사가 다 나오면 AI가 읽습니다…");
+  else setTrStatus("대사가 다 나오면 AI가 번역합니다…");
+  runImageRead();
+}
+
+function confirmImageRead() {
+  if (!state.imageRead) return;
+  state.imageRead.ready = true;
+  runImageRead();
+}
+
+async function blobHash(blob) {
+  const digest = await crypto.subtle.digest("SHA-256", await blob.arrayBuffer());
+  return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+async function runImageRead() {
+  if (!state.imageRead?.ready) return;
+  if (!state.imageRead.extract) {
+    const { result } = state.imageRead;
+    state.imageRead = null;
+    if (state.settings.translateEnabled) translateWithAi(result);
+    return;
+  }
+  if (state.imageReading) return;
+  const { result, blob, force, screenSeq } = state.imageRead;
+  const language = imageTranslateLanguage();
+  state.imageRead = null;
+  state.imageReading = true;
+  updateActionButtons();
+  const ocrText = result.original ?? result.text;
+  const key = imageReadKey(ocrText);
+  setAiStatus(language ? "AI가 이미지를 읽고 번역하는 중…" : "AI가 이미지를 읽는 중…");
+  try {
+    const query = new URLSearchParams();
+    if (language) query.set("language", language);
+    const imageKey = `${await blobHash(blob)} ${aiLabel()} ${query}`;
+    let data = state.lastImageRead?.data;
+    if (force || state.lastImageRead?.key !== imageKey) {
+      const res = await fetch(`/api/read-image?${query}`, { method: "POST", headers: { "Content-Type": blob.type || "image/png" }, body: blob });
+      data = await res.json();
+      if (data.error) throw new Error(data.error);
+      state.lastImageRead = { key: imageKey, data };
+    }
+    if (ocrText && data.text) {
+      state.imageReadCache.set(key, data);
+      if (state.imageReadCache.size > 200) state.imageReadCache.delete(state.imageReadCache.keys().next().value);
+    }
+    if (force) state.rereadSeq = screenSeq;
+    applyImageRead(result, data);
+  } catch (e) {
+    if (!state.imageRead && (state.current === result || !ocrText)) setAiStatus(`AI 오류: ${e.message}`, true);
+    // 이미지를 읽지 못해도 OCR 문장은 번역
+    if (state.current === result && wantsTranslation(result)) translateWithAi(result);
+  } finally {
+    state.imageReading = false;
+    updateActionButtons();
+    runImageRead();  // 읽는 동안 나온 새 문장
+  }
+}
+
+function applyImageRead(result, data) {
+  const isCurrent = state.current === result;
+  const ocrText = result.original ?? result.text;
+  if (!data.text) {
+    if (isCurrent || !ocrText) setAiStatus(`AI가 글자를 찾지 못했습니다 · ${aiLabel()}`);
+    if (isCurrent && ocrText && wantsTranslation(result)) translateWithAi(result);
+    return;
+  }
+  const read = {
+    text: data.text, lines: data.lines, original: ocrText && data.text !== ocrText ? ocrText : undefined,
+    // 읽는 동안 언어나 번역 엔진을 바꿨으면 이 번역은 버리고 아래에서 다시 번역
+    translation: data.translation && data.language === imageTranslateLanguage() ? { language: data.language, text: data.translation } : null,
+  };
+  if (!isCurrent && ocrText) {
+    // 읽는 동안 다음 문장으로 넘어갔으면 기록만 고침
+    if (state.history.includes(result)) {
+      Object.assign(result, read);
+      renderHistory();
+    }
+    return;
+  }
+  let target = result;
+  if (!isCurrent) {
+    // OCR이 글자를 못 찾은 이미지 (항상 추출까지 요청함)
+    if (state.current?.text === data.text) target = state.current;
+    else if (state.current) pushHistory(state.current);
+  }
+  Object.assign(target, read);
+  // OCR 결과가 흔들려 같은 문장이 새 문장으로 잡혔으면 기록에서 중복을 지움
+  if (state.history[0]?.text === data.text) {
+    state.history.shift();
+    renderHistory();
+  }
+  showCurrent(target);
+  setAiStatus(read.original || !ocrText ? `AI가 이미지에서 읽음 · ${aiLabel()}` : `AI: OCR 결과와 같음 · ${aiLabel()}`);
+  setTrStatus(read.translation ? `AI 번역 · ${aiLabel()}` : "");
+  // 읽는 동안 번역을 켰거나 언어를 바꿨으면 따로 번역
+  if (wantsTranslation(target) && target.translation?.language !== state.settings.translateLanguage) translateWithAi(target);
+}
+
+// lastImage가 지금 보이는 문장의 이미지인지
+const lastImageIsCurrent = () =>
+  !!state.current && !!state.lastOcrText && (state.current.original ?? state.current.text) === state.lastOcrText;
+
+// 번역만 새로 필요할 때 (번역을 켬, 언어를 바꿈). OCR이 읽었든 AI가 읽었든 지금 보이는 문장을 번역
+function translateCurrent() {
+  if (state.current.translation?.language === state.settings.translateLanguage) return;  // 이미 번역됨
+  if (state.imageReading || state.imageRead?.extract) return;  // 진행 중인 이미지 읽기가 끝난 뒤 처리됨
+  state.imageRead = null;
+  translateWithAi(state.current);
+}
+
+// "이 문장 번역" 버튼: 자동 번역을 꺼 둬도 지금 문장만 번역
+function translateOnce() {
+  if (!state.current) return setTrStatus("번역할 문장이 없습니다.");
+  state.current.showTranslation = true;
+  state.current.translateFailed = false;
+  updateActionButtons();
+  renderTranslation($("translation"), state.current);
+  translateCurrent();
+}
+
+// force: 같은 이미지라도 새로 요청 ("AI로 다시 읽기" 버튼)
+function rereadImage({ force = false } = {}) {
+  if (!state.lastImage) return setAiStatus("먼저 화면을 공유하거나 이미지를 열어 주세요.");
+  const result = lastImageIsCurrent() ? state.current : { text: "", lines: [] };
+  state.imageRead = { result, blob: state.lastImage, ready: true, extract: true, force, screenSeq: state.screenSeq };
+  runImageRead();
+}
+
 // ---------------------------------------------------------------- AI 번역
 function setTrStatus(text, isError = false) {
   $("trStatus").textContent = text;
@@ -194,15 +363,20 @@ async function translateWithAi(result) {
   const language = state.settings.translateLanguage;
   if (result.translation?.language === language) return renderTranslation($("translation"), result);
   const seq = ++state.translateSeq;
+  const text = result.text;
   setTrStatus("AI 번역 중…");
   try {
-    const data = await postJson("/api/translate", { text: result.text, language });
+    const data = await postJson("/api/translate", { text, language });
+    if (result.text !== text) return;  // 그 사이 AI가 이미지를 읽어 문장이 바뀜
+    if (seq !== state.translateSeq && state.current === result) return;  // 그 사이 언어나 번역 엔진을 바꿈
     // 결과에 붙여 두면 기록으로 넘어가도 번역이 함께 남음
     result.translation = { language, text: data.text };
     if (seq !== state.translateSeq || state.current !== result) return;  // 그 사이 다음 문장이 나옴
     renderTranslation($("translation"), result);
     setTrStatus(`AI 번역 · ${trLabel()}`);
   } catch (e) {
+    if (result.text === text) result.translateFailed = true;
+    updateActionButtons();
     if (seq === state.translateSeq) setTrStatus(`AI 번역 오류: ${e.message}`, true);
   }
 }
@@ -227,21 +401,34 @@ function renderAi() {
   const ai = state.ai;
   const p = ai.providers[ai.provider];
   $("aiBox").classList.toggle("on", state.settings.aiEnabled || state.settings.translateEnabled);
-  $("translateLanguage").disabled = !state.settings.translateEnabled;
-  $("translator").disabled = !state.settings.translateEnabled;
   $("translator").value = ai.translator || "ai";
   $("plamoRow").hidden = ai.translator !== "plamo";
   if (document.activeElement !== $("plamoUrl")) $("plamoUrl").value = ai.plamo_url || "";
   $("aiProvider").value = ai.provider;
+  $("aiKeyRow").hidden = !p.needs_key;
+  $("aiModelsLoad").hidden = !p.needs_key;
+  $("rereadBtn").hidden = !p.reads_image;
+  updateActionButtons();
+  $("translateOnceBtn").hidden = state.settings.translateEnabled;  // 자동 번역이 켜져 있으면 필요 없음
+  $("aiEnabledText").textContent = p.reads_image ? "새 문장을 AI가 이미지에서 추출" : "새 문장을 AI로 교정";
+  $("aiEnabledHelp").textContent = p.reads_image
+    ? "OCR 결과를 먼저 보여주고, 대사가 다 나오면 Claude Code가 캡처 이미지를 읽어 바꿉니다. 꺼 두고 'AI로 다시 읽기'만 써도 됩니다."
+    : "OCR이 잘못 읽거나 빠뜨린 글자만 고치고, 없던 내용은 지어내지 않도록 지시합니다.";
+  $("aiCostHelp").textContent = ai.translator === "plamo"
+    ? "번역은 이 PC의 PLaMo가 무료로 처리하고, 교정이나 추출에만 AI 서비스를 씁니다. 둘 다 켜면 교정·추출한 문장을 번역합니다."
+    : p.reads_image
+    ? "번역은 OCR이 읽은 문장에도 쓸 수 있습니다. 둘 다 켜면 추출과 번역을 한 번에 요청합니다. API 키 대신 Claude Code에 로그인된 계정의 사용 한도를 씁니다."
+    : "교정과 번역은 각각 켜고 끌 수 있고, 둘 다 켜면 교정한 문장을 번역합니다. 켠 기능마다 새 문장당 API 요청을 한 번 보내므로 쓴 만큼 요금이 나갑니다.";
   $("aiKeyHint").textContent = p.has_key ? `(${p.key_hint})` : "(없음)";
   $("aiKeyClear").disabled = !p.has_key || p.key_hint === "환경 변수";
   $("aiModel").value = p.model;
   $("aiModel").placeholder = ai.provider === "openai" ? "목록 불러오기를 눌러 고르세요" : "";
   const notes = [];
-  if (!p.installed) notes.push(`파이썬 패키지가 없습니다. 터미널에서 pip install ${p.package} 후 다시 실행해 주세요.`);
-  if (!p.has_key) notes.push("API 키를 넣어야 사용할 수 있습니다.");
+  if (!p.installed && !p.needs_key) notes.push("claude 명령을 찾을 수 없습니다. Claude Code를 설치하고 로그인해 주세요.");
+  else if (!p.installed) notes.push(`파이썬 패키지가 없습니다. 터미널에서 pip install ${p.package} 후 다시 실행해 주세요.`);
+  if (p.needs_key && !p.has_key) notes.push("API 키를 넣어야 사용할 수 있습니다.");
   $("aiNote").textContent = notes.join(" ");
-  $("aiModelList").replaceChildren(...(ai.provider === "claude" ? ai.claude_models : []).map((m) => new Option(m)));
+  $("aiModelList").replaceChildren(...p.models.map((m) => new Option(m)));
 }
 
 async function saveAi(change) {
@@ -290,7 +477,11 @@ async function bindAi() {
     renderAi();
     if (!e.target.checked) {
       state.restoreSeq++;
+      state.imageRead = null;
       setAiStatus("");
+      if (readsImage() && state.current && state.settings.translateEnabled) translateCurrent();
+    } else if (readsImage()) {
+      if (state.lastImage) rereadImage();
     } else if (state.current && !state.current.original) {
       restoreWithAi(state.current);  // 지금 보이는 문장부터 바로 교정
     }
@@ -308,7 +499,7 @@ async function bindAi() {
     setTrStatus("");
     if (state.current) {
       renderTranslation($("translation"), state.current);
-      if (state.settings.translateEnabled) translateWithAi(state.current);
+      if (wantsTranslation(state.current)) translateCurrent();
     }
     renderHistory();
   };
@@ -331,7 +522,12 @@ async function bindAi() {
   };
   $("translator").addEventListener("change", (e) => changeTranslator({ translator: e.target.value }));
   $("plamoUrl").addEventListener("change", (e) => changeTranslator({ plamo_url: e.target.value }));
-  $("aiProvider").addEventListener("change", (e) => saveAi({ provider: e.target.value }));
+  $("aiProvider").addEventListener("change", (e) => {
+    state.imageRead = null;
+    saveAi({ provider: e.target.value });
+  });
+  $("translateOnceBtn").addEventListener("click", translateOnce);
+  $("rereadBtn").addEventListener("click", () => rereadImage({ force: true }));
   $("aiKeySave").addEventListener("click", async () => {
     const key = $("aiKey").value.trim();
     if (!key) return;
@@ -445,7 +641,11 @@ async function sendOcr(blob, { force = false, source = "화면" } = {}) {
     const res = await fetch(ocrUrl(force), { method: "POST", body: blob });
     const data = await res.json();
     if (data.error) throw new Error(data.error);
-    if (!data.unchanged) {
+    if (data.unchanged) {
+      confirmImageRead();
+    } else {
+      if (!data.text || data.text !== state.lastOcrText) state.screenSeq++;
+      state.lastOcrText = data.text;
       showProcessed(data.preview);
       showResult(data, source);
     }
@@ -455,6 +655,7 @@ async function sendOcr(blob, { force = false, source = "화면" } = {}) {
   } finally {
     clearTimeout(busyTimer);
     state.busy = false;
+    updateActionButtons();
   }
   if (failed) setStatus("error", "오류"); else refreshStatus();
   if (state.rerunPending) rerun();
@@ -537,6 +738,7 @@ function waitForFrame(video) {
 function stopShare() {
   state.stream?.getTracks().forEach((t) => t.stop());
   state.stream = null;
+  confirmImageRead();  // 더 캡처하지 않으므로 기다리던 문장은 바로 읽음
   $("video").srcObject = null;
   stopTicker();
   $("shareBtn").textContent = "화면 공유 시작";
@@ -551,6 +753,7 @@ function stopShare() {
 
 function togglePause() {
   state.paused = !state.paused;
+  if (state.paused) confirmImageRead();
   $("pauseBtn").textContent = state.paused ? "다시 시작" : "일시정지";
   refreshStatus();
 }
@@ -592,7 +795,8 @@ function tick() {
   state.busy = true;  // toBlob이 끝나기 전에 다음 주기가 겹치지 않도록
   canvas.toBlob((blob) => {
     if (!blob) { state.busy = false; return; }
-    sendOcr(blob, { source: "화면" });
+    // 페이지를 새로 열었으면 서버가 기억하는 이전 화면과 같더라도 처음 한 번은 인식
+    sendOcr(blob, { source: "화면", force: !state.lastImage });
   }, "image/png");
 }
 

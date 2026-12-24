@@ -84,15 +84,25 @@ def analyze_lines(text: str) -> list[list[dict]]:
     return lines
 
 
+def prepare_image(pil_img: Image.Image, preprocess_options: dict | None = None) -> Image.Image:
+    """캡처 이미지 → OCR에 실제로 넘길 이미지. preprocess_options가 None이면 전처리를 건너뜀"""
+    img = pil_img.convert("RGB")
+    if preprocess_options is None:
+        return img
+    return preprocess(img, **{**DEFAULT_PREPROCESS, **preprocess_options})
+
+
 def process_image(pil_img: Image.Image, engine: str = ocr_module.ENGINE_RAPID, preprocess_options: dict | None = None,
                   with_preview: bool = False) -> dict:
     """캡처 이미지 → (전처리) → OCR → 읽기 분석. UI에 그대로 보낼 수 있는 dict 반환: text, lines(단어 목록의 목록), preview(선택)
 
     :param preprocess_options: None이면 전처리를 건너뛰고 원본을 그대로 OCR. dict면 DEFAULT_PREPROCESS 위에 덮어써서 전처리
     """
-    target_img = pil_img.convert("RGB")
-    if preprocess_options is not None:
-        target_img = preprocess(target_img, **{**DEFAULT_PREPROCESS, **preprocess_options})
+    return recognize(prepare_image(pil_img, preprocess_options), engine, with_preview)
+
+
+def recognize(target_img: Image.Image, engine: str = ocr_module.ENGINE_RAPID, with_preview: bool = False) -> dict:
+    """prepare_image를 거친 이미지 → OCR → 읽기 분석. 반환값은 process_image와 같음"""
     text = ocr_module.get_text(target_img, engine=engine)
 
     result = {"text": text, "lines": analyze_lines(text)}
