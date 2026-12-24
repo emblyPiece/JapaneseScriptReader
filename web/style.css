@@ -310,3 +310,6 @@ body.no-word-list #wordListCard { display: none; }
 
 /* 화면 공유 영상은 캔버스로만 그리므로 화면에는 보이지 않게 둠 (display:none이면 프레임이 갱신되지 않는 브라우저가 있음) */
 .offscreen { position: fixed; left: -10000px; top: 0; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+
+.reread { margin-top: 10px; }
+.reread[hidden], #aiKeyRow[hidden], #aiModelsLoad[hidden] { display: none; }
